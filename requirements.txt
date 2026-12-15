@@ -5,3 +5,4 @@ pypdf
 matplotlib
 google-generativeai
 Pillow
+pytest

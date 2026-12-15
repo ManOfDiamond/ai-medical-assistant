@@ -10,3 +10,11 @@ Constraints:
 - Use simple language.
 - End with a short medical disclaimer.
 """
+
+
+def build_pdf_chat_prompt(report_context: str = "") -> str:
+    """Build the PDF follow-up Q&A prompt, optionally including report context."""
+    base = PDF_CHAT_PROMPT.strip()
+    if report_context and report_context.strip():
+        return f"{base}\n\nReport Context:\n{report_context.strip()}"
+    return base

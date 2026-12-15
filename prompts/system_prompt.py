@@ -24,3 +24,13 @@ Tone:
 
 End with a short medical disclaimer.
 """
+
+
+def build_system_prompt(symptoms=None) -> str:
+    """Build the assistant system prompt, optionally appending detected symptoms."""
+    base = SYSTEM_PROMPT.strip()
+    if symptoms:
+        cleaned = [str(s).strip() for s in symptoms if str(s).strip()]
+        if cleaned:
+            return f"{base}\n\nDetected symptoms: {', '.join(cleaned)}"
+    return base

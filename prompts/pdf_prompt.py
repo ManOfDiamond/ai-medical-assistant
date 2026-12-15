@@ -28,3 +28,11 @@ When to see a doctor: <one full sentence>
 If you stop early, the response is INVALID.
 """
 
+
+def build_pdf_prompt(report_text: str = "") -> str:
+    """Build the PDF analysis prompt, optionally embedding extracted report text."""
+    base = PDF_PROMPT.strip()
+    if report_text and report_text.strip():
+        return f"{base}\n\nMedical Report:\n{report_text.strip()}"
+    return base
+
