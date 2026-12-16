@@ -11,7 +11,7 @@ from prompts.pdf_chat_prompt import PDF_CHAT_PROMPT
 from utils.symptoms import extract_symptoms
 from utils.storage import load_data, save_data, DATA_FILE
 from llm.router import get_llm_response
-
+from utils.symptoms import red_flag
 
 # ---------- LOAD ENV ----------
 load_dotenv()
@@ -30,21 +30,20 @@ if "severity_trend" not in st.session_state:
 
 
 # ---------- PAGE CONFIG ----------
-st.set_page_config(
-    page_title="AI Medical Assistant",
-    page_icon="🩺",
-    layout="centered"
-)
+st.set_page_config(page_title="AI Medical Assistant", page_icon="🩺", layout="centered")
 
 # ---------- HERO HEADER ----------
-st.markdown("""
+st.markdown(
+    """
 <div style="padding:24px;border-radius:14px;
 background:linear-gradient(90deg,#2E86AB,#1B4F72);
 color:white">
 <h1>🩺 AI Medical Assistant</h1>
 <p>Expert medical guidance • Health analytics • Privacy-first</p>
 </div>
-""", unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
 
 # ---------- SIDEBAR ----------
 st.sidebar.markdown("## 🩺 AI Medical Assistant")
@@ -59,12 +58,13 @@ st.sidebar.markdown("## 🧭 Navigation")
 page = st.sidebar.radio(
     "Go to",
     ["Medical Assistant", "Health Dashboard", "Medical Report Explainer"],
-    label_visibility="collapsed"
+    label_visibility="collapsed",
 )
 
 st.sidebar.markdown("---")
 
 st.sidebar.markdown("## ⚙️ Controls")
+
 
 @st.dialog("⚠️ Delete All Data?")
 def clear_all_data():
@@ -76,6 +76,7 @@ def clear_all_data():
         st.session_state.severity_trend = []
         st.rerun()
 
+
 if st.sidebar.button("🗑️ Clear All Data", use_container_width=True):
     clear_all_data()
 
@@ -83,12 +84,13 @@ st.sidebar.markdown("---")
 st.sidebar.info("⚠️ Educational use only")
 
 
-
 # ===============================
 # MEDICAL ASSISTANT
 # ===============================
 if page == "Medical Assistant":
-
+    st.warning(
+        "⚠️ **Disclaimer:** This app is for educational purposes only and does not replace professional medical advice. In case of emergency, call your local emergency number immediately."
+    )
     st.subheader("🧠 Medical Consultant Chat")
 
     # Show chat history
@@ -104,7 +106,7 @@ if page == "Medical Assistant":
             uploaded_image = st.file_uploader(
                 "Upload image",
                 type=["jpg", "jpeg", "png"],
-                label_visibility="collapsed"
+                label_visibility="collapsed",
             )
             if uploaded_image:
                 image_data = Image.open(uploaded_image)
@@ -121,38 +123,34 @@ if page == "Medical Assistant":
 
         with st.spinner("Generating response..."):
             answer = get_llm_response(
-                SYSTEM_PROMPT,
-                st.session_state.messages,
-                image_data
+                SYSTEM_PROMPT, st.session_state.messages, image_data
             )
-            st.session_state.messages.append(
-                {"role": "assistant", "content": answer}
-            )
+            st.session_state.messages.append({"role": "assistant", "content": answer})
             st.rerun()
 
     if prompt := st.chat_input("Describe your symptoms..."):
         st.session_state.messages.append({"role": "user", "content": prompt})
         with st.chat_message("user"):
             st.markdown(prompt)
-
+        red_flags = red_flag(prompt)
+        if red_flags:
+            st.error(
+                f"🚨 **EMERGENCY:** Detected: {', '.join(red_flags)}. Call emergency services immediately."
+            )
         with st.spinner("Analyzing..."):
             answer = get_llm_response(
-                SYSTEM_PROMPT,
-                st.session_state.messages,
-                image_data
+                SYSTEM_PROMPT, st.session_state.messages, image_data
             )
 
-            st.session_state.messages.append(
-                {"role": "assistant", "content": answer}
-            )
+        st.session_state.messages.append({"role": "assistant", "content": answer})
 
-            with st.chat_message("assistant"):
-                st.markdown(answer)
+        with st.chat_message("assistant"):
+            st.markdown(answer)
 
-            symptoms = extract_symptoms(prompt)
-            st.session_state.severity_trend.append(len(symptoms))
-            save_data(st.session_state.severity_trend)
-            st.rerun()
+        symptoms = extract_symptoms(prompt)
+        st.session_state.severity_trend.append(len(symptoms))
+        save_data(st.session_state.severity_trend)
+        st.rerun()
 
 
 # ===============================
@@ -215,14 +213,11 @@ elif page == "Medical Report Explainer":
 
         if st.session_state.report_messages:
             if q := st.chat_input("Ask a follow-up question..."):
-                st.session_state.report_messages.append(
-                    {"role": "user", "content": q}
-                )
+                st.session_state.report_messages.append({"role": "user", "content": q})
 
                 with st.spinner("Answering..."):
                     ans = get_llm_response(
-                        PDF_CHAT_PROMPT,
-                        st.session_state.report_messages
+                        PDF_CHAT_PROMPT, st.session_state.report_messages
                     )
                     st.session_state.report_messages.append(
                         {"role": "assistant", "content": ans}
