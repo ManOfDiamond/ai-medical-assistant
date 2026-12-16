@@ -1,3 +1,4 @@
+import matplotlib.pyplot as plt
 import streamlit as st
 
 
@@ -17,8 +18,10 @@ def render_dashboard_view():
     c2.metric("Latest Severity", severity[-1])
     c3.metric("Health Status", "Stable" if severity[-1] <= 2 else "Needs Attention")
 
-    fig, ax = st.pyplot(plt.subplots())
+    fig, ax = plt.subplots()
     ax.plot(visits, severity, marker="o")
     ax.set_xlabel("Consultation")
     ax.set_ylabel("Symptom Count")
     ax.grid(alpha=0.3)
+    st.pyplot(fig)
+    plt.close(fig)

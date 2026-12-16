@@ -40,6 +40,12 @@ st.markdown(
 # ---------- SIDEBAR ----------
 page = render_sidebar()
 
+# ---------- FOOTER ----------
+st.markdown("---")
+st.caption(
+    "⚠️ This application is for educational purposes only and does not replace professional medical advice."
+)
+
 # ---------- DELEGATE TO VIEWS ----------
 if page == "Medical Assistant":
     from views.chat_view import render_chat_view
