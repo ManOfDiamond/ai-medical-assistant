@@ -58,7 +58,16 @@ Streamlit will print a local URL to open in your browser.
 
 ## Project layout
 
-- `app.py`, the Streamlit entrypoint: chat UI, dashboard, and PDF-explainer views all currently live here.
+- `app.py`, a lightweight entrypoint that loads environment configuration, configures the Streamlit page, initializes application state, and delegates rendering to `views/` and `controllers/`.
+- `views/`, modular UI components:
+  - `sidebar.py` — navigation, New Chat, Clear All Data controls, and disclaimer.
+  - `chat_view.py` — Medical Consultant Chat interface, including message history, image uploads, and retry.
+  - `dashboard_view.py` — Health Analysis Dashboard and symptom trend visualization.
+  - `pdf_view.py` — Medical Report Explainer interface and follow-up chat.
+- `controllers/`, application orchestration and logic:
+  - `app_controller.py` — application session-state initialization and data clearing.
+  - `chat_controller.py` — chat orchestration, LLM calls, symptom extraction, and persistence.
+  - `pdf_controller.py` — PDF text extraction, report explanation, and follow-up processing.
 - `llm/`, `router.py` (provider routing, currently Gemini-only), `gemini_llm.py` (the actual API call).
 - `prompts/`, `system_prompt.py`, `pdf_prompt.py`, `pdf_chat_prompt.py`.
 - `utils/`, `env_manager.py` (API key handling), `storage.py` (local persistence, currently only the dashboard's severity-trend data, not chat history), `symptoms.py` (keyword extraction).
@@ -67,25 +76,26 @@ Streamlit will print a local URL to open in your browser.
 
 - **Adding a new LLM provider?** Follow the pattern in `llm/gemini_llm.py` and wire it through `llm/router.py` rather than special-casing it in `app.py`.
 - **Touching symptom/safety logic?** Keep anything safety-critical (e.g. red-flag detection) deterministic and rule-based in `utils/symptoms.py`; don't rely solely on the LLM's judgment for things that could matter in an emergency.
-- **Touching PDF handling?** `app.py` currently truncates extracted text with no user-facing warning; if you're improving this, make the truncation/limit visible to the user rather than silent.
+- **Touching PDF handling?** PDF processing and LLM orchestration are handled in `controllers/pdf_controller.py`, while the upload and explanation interface lives in `views/pdf_view.py`. If you're improving PDF text limits or extraction, make any truncation/limit visible to the user rather than silent.
+- **Adding or changing UI?** Put presentation and Streamlit widget rendering in the appropriate module under `views/`. Keep application orchestration and business logic in `controllers/`, and avoid Streamlit UI calls in controllers where possible.
 - Branch names: `feature/red-flag-detector`, `fix/gemini-key-mismatch`, `chore/pin-requirements`. Create the branch on your fork, not on the original repo.
 
 ## Submitting a pull request
 
 1. Push your branch to **your fork** (`git push origin <branch-name>`), then open a PR from your fork's branch against `ManOfDiamond/ai-medical-assistant`'s `main` branch, referencing the issue with `Fixes #N`. GitHub's "Compare & pull request" button after a push sets this up correctly by default.
-2. Confirm you ran the app locally with a real (or test) Gemini key and describe what you tested (chat, PDF upload, dashboard).
+2. Confirm you ran the app locally with a real (or test) Gemini key and describe what you tested (chat, PDF upload, dashboard, and sidebar).
 3. Screenshots for any UI change are appreciated.
-4. There's no automated test suite yet (see the pytest issue), so be explicit about manual verification, especially for anything touching symptom detection or the disclaimer.
+4. Run the existing pytest suite and describe the results in your PR. Also be explicit about any manual verification still required, especially for anything touching symptom detection or the medical disclaimer.
 
 ## Reporting bugs
 
-Open an issue with your Python version, steps to reproduce, and the exact error message (including anything printed to the terminal; Streamlit often swallows exceptions into a generic UI message, so the terminal output is usually more useful). If a gap is already covered by an open issue (including ones labeled `security`), it's fine to discuss and work on it in the open. If you find a **new**, undisclosed way to get the assistant to present something as a diagnosis rather than general information, bypass the disclaimer, or otherwise compromise the app, don't open a public issue for it; contact a maintainer directly so it can be fixed before the details are visible to everyone.
+Open an issue with your Python version, steps to reproduce, and the exact error message (including anything printed to the terminal; Streamlit often swallows exceptions into a generic UI message, so the terminal output is usually more useful). If a gap is already covered by an open issue (including ones labeled `security`), it's fine to discuss and work on it in the open. If you find a **new**, undisclosed way for the assistant to present something as a diagnosis rather than general information, bypass the disclaimer, or otherwise compromise the app, don't open a public issue for it; contact a maintainer directly so it can be fixed before the details are visible.
 
 ---
 
 ## Winter of Code contributors
 
-This project participates in **Winter of Code** by **OSDC**. A few extra rules apply if you're contributing under that program:
+This project participates in **Winter of Code** by **OSDC**. A few extra rules apply when contributing under that program:
 
 - You must claim an issue on [woc.osdc.dev](https://woc.osdc.dev) before you start working on it. A claim made only in a GitHub comment doesn't count.
 - Wait for your claim to be approved by a mentor before you begin; starting work before approval risks it being rejected or given to someone else.
