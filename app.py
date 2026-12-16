@@ -8,10 +8,9 @@ import matplotlib.pyplot as plt
 from prompts.system_prompt import SYSTEM_PROMPT
 from prompts.pdf_prompt import PDF_PROMPT
 from prompts.pdf_chat_prompt import PDF_CHAT_PROMPT
-from utils.symptoms import extract_symptoms
+from utils.symptoms import extract_symptoms, red_flag
 from utils.storage import load_data, save_data, DATA_FILE
 from llm.router import get_llm_response
-from utils.symptoms import red_flag
 
 # ---------- LOAD ENV ----------
 load_dotenv()
@@ -97,6 +96,11 @@ if page == "Medical Assistant":
     for msg in st.session_state.messages:
         with st.chat_message(msg["role"]):
             st.markdown(msg["content"])
+            if msg.get("red_flags"):
+                st.error(
+                    f"🚨 **EMERGENCY:** Detected: {', '.join(msg['red_flags'])}. "
+                    "Call your local emergency services now; don't wait for this chat."
+                )
 
     col1, col2, _ = st.columns([0.25, 0.1, 0.7])
 
@@ -129,14 +133,19 @@ if page == "Medical Assistant":
             st.rerun()
 
     if prompt := st.chat_input("Describe your symptoms..."):
-        st.session_state.messages.append({"role": "user", "content": prompt})
+        red_flags = red_flag(prompt)
+        user_message = {"role": "user", "content": prompt}
+        if red_flags:
+            user_message["red_flags"] = red_flags
+        st.session_state.messages.append(user_message)
+
         with st.chat_message("user"):
             st.markdown(prompt)
-        red_flags = red_flag(prompt)
-        if red_flags:
-            st.error(
-                f"🚨 **EMERGENCY:** Detected: {', '.join(red_flags)}. Call emergency services immediately."
-            )
+            if red_flags:
+                st.error(
+                    f"🚨 **EMERGENCY:** Detected: {', '.join(red_flags)}. "
+                    "Call your local emergency services now; don't wait for this chat."
+                )
         with st.spinner("Analyzing..."):
             answer = get_llm_response(
                 SYSTEM_PROMPT, st.session_state.messages, image_data
