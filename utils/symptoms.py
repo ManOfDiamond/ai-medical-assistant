@@ -1,6 +1,13 @@
 import re
 
 
+EMERGENCY_DISCLAIMER = (
+    "⚠️ **EMERGENCY**: If you are experiencing chest pain, "
+    "difficulty breathing, or any life-threatening symptoms, "
+    "call emergency services immediately."
+)
+
+
 def extract_symptoms(text):
     keywords = [
         "fever", "cough", "pain", "headache", "fatigue",

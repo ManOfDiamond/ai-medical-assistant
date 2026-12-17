@@ -1,16 +1,26 @@
 import streamlit as st
 from PIL import Image
 from controllers.chat_controller import handle_retry, handle_user_message
+from utils.symptoms import red_flag, EMERGENCY_DISCLAIMER
 
 
 def render_chat_view():
     """Render Medical Consultant Chat interface."""
     st.subheader("🧠 Medical Consultant Chat")
 
+    # Restore original medical-use disclaimer from PR #14
+    st.warning(
+        "⚠️ **Disclaimer:** This app is for educational purposes only and does not replace professional medical advice. In case of emergency, call your local emergency number immediately."
+    )
+
     # Show chat history
     for msg in st.session_state.messages:
         with st.chat_message(msg["role"]):
-            st.markdown(msg["content"])
+            # Render emergency alert if present in message content
+            if msg["role"] == "user" and "EMERGENCY" in msg["content"]:
+                st.error(msg["content"])
+            else:
+                st.markdown(msg["content"])
 
     col1, col2, _ = st.columns([0.25, 0.1, 0.7])
 
