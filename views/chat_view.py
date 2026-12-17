@@ -1,7 +1,6 @@
 import streamlit as st
 from PIL import Image
 from controllers.chat_controller import handle_retry, handle_user_message
-from utils.symptoms import red_flag, EMERGENCY_DISCLAIMER
 
 
 def render_chat_view():
@@ -16,11 +15,15 @@ def render_chat_view():
     # Show chat history
     for msg in st.session_state.messages:
         with st.chat_message(msg["role"]):
-            # Render emergency alert if present in message content
-            if msg["role"] == "user" and "EMERGENCY" in msg["content"]:
-                st.error(msg["content"])
-            else:
-                st.markdown(msg["content"])
+            # Always render the original user message using st.markdown()
+            st.markdown(msg["content"])
+            # If red_flags exist, display a separate emergency alert
+            if msg.get("red_flags"):
+                red_flags_str = ", ".join(msg["red_flags"])
+                st.error(
+                    f"🚨 **EMERGENCY:** Detected: {red_flags_str}. "
+                    "Call your local emergency services now; don't wait for this chat."
+                )
 
     col1, col2, _ = st.columns([0.25, 0.1, 0.7])
 
