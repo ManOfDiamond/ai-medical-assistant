@@ -3,7 +3,7 @@
 import os
 
 from utils import env_manager, storage
-from utils.symptoms import extract_symptoms
+from utils.symptoms import extract_symptoms, red_flag
 
 
 class TestEnvManager:
@@ -64,3 +64,31 @@ class TestSymptoms:
 
     def test_extract_symptoms_empty_input(self):
         assert extract_symptoms("") == []
+
+    def test_red_flag_detects_emergency_symptoms(self):
+        assert red_flag("I have chest pain and trouble speaking.") == [
+            "chest pain", "trouble speaking"
+        ]
+
+    def test_red_flag_detects_common_phrase_variants(self):
+        assert red_flag(
+            "I cannot breathe, have trouble breathing, and am bleeding severely."
+        ) == ["cannot breathe", "trouble breathing", "bleeding severely"]
+
+    def test_red_flag_ignores_negated_symptoms(self):
+        assert red_flag("I am not experiencing chest pain.") == []
+        assert red_flag("I don't have chest pain or difficulty breathing.") == []
+        assert red_flag("I don't have crushing chest pain.") == []
+        assert red_flag("I am not sure whether this is chest pain.") == ["chest pain"]
+        assert red_flag("I don't have a headache and severe chest pain.") == ["chest pain"]
+
+    def test_red_flag_requires_phrase_boundaries(self):
+        assert red_flag("I have chest paint.") == []
+
+    def test_red_flag_prefers_longest_overlapping_match(self):
+        assert red_flag("I have crushing chest pain.") == ["crushing chest pain"]
+
+    def test_red_flag_keeps_emergency_in_mixed_text(self):
+        assert red_flag(
+            "I don't have chest pain, but I have a headache and can't breathe."
+        ) == ["can't breathe"]
