@@ -70,11 +70,20 @@ class TestSymptoms:
             "chest pain", "trouble speaking"
         ]
 
+    def test_red_flag_detects_common_phrase_variants(self):
+        assert red_flag(
+            "I cannot breathe, have trouble breathing, and am bleeding severely."
+        ) == ["cannot breathe", "trouble breathing", "bleeding severely"]
+
     def test_red_flag_ignores_negated_symptoms(self):
         assert red_flag("I am not experiencing chest pain.") == []
         assert red_flag("I don't have chest pain or difficulty breathing.") == []
+        assert red_flag("I don't have crushing chest pain.") == []
         assert red_flag("I am not sure whether this is chest pain.") == ["chest pain"]
         assert red_flag("I don't have a headache and severe chest pain.") == ["chest pain"]
+
+    def test_red_flag_requires_phrase_boundaries(self):
+        assert red_flag("I have chest paint.") == []
 
     def test_red_flag_prefers_longest_overlapping_match(self):
         assert red_flag("I have crushing chest pain.") == ["crushing chest pain"]

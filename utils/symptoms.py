@@ -1,3 +1,6 @@
+import re
+
+
 def extract_symptoms(text):
     keywords = [
         "fever", "cough", "pain", "headache", "fatigue",
@@ -9,7 +12,8 @@ def extract_symptoms(text):
 
 RED_FLAGS = (
     "crushing chest pain", "chest pain", "chest pressure", "difficulty breathing",
-    "shortness of breath", "can't breathe", "severe bleeding",
+    "shortness of breath", "can't breathe", "cannot breathe", "trouble breathing",
+    "severe bleeding", "bleeding severely",
     "uncontrolled bleeding", "facial drooping", "one-sided weakness",
     "trouble speaking",
 )
@@ -26,12 +30,11 @@ def red_flag(text):
     matches = []
 
     for phrase in RED_FLAGS:
-        position = text.find(phrase)
-
-        while position != -1:
+        pattern = re.compile(rf"(?<!\w){re.escape(phrase)}(?!\w)")
+        for match in pattern.finditer(text):
+            position = match.start()
             if not _is_negated(text, position):
-                matches.append((position, position + len(phrase), phrase))
-            position = text.find(phrase, position + len(phrase))
+                matches.append((position, match.end(), phrase))
 
     matches.sort(key=lambda match: (match[0], -(match[1] - match[0])))
     found = []
@@ -46,17 +49,14 @@ def red_flag(text):
 
 def _is_negated(text, position):
     before = text[max(0, position - 50):position]
-    for separator in ".!?;,":
-        before = before.rsplit(separator, 1)[-1]
+    before = re.split(r"[.!?;,]|\b(?:and|but)\b", before)[-1]
+    negations = sorted((wording.strip() for wording in NEGATIONS), key=len, reverse=True)
+    pattern = re.compile(
+        r"(?<!\w)(?:" + "|".join(re.escape(wording) for wording in negations) + r")(?!\w)"
+    )
+    matches = list(pattern.finditer(before))
+    if not matches:
+        return False
 
-    if any(before.rstrip().endswith(wording.strip()) for wording in NEGATIONS):
-        return True
-
-    before = before.rstrip()
-    if before.endswith(" or"):
-        previous = before[:-3].rstrip()
-        for phrase in RED_FLAGS:
-            if previous.endswith(phrase):
-                return _is_negated(previous, len(previous) - len(phrase))
-
-    return False
+    words_after_negation = before[matches[-1].end():].split()
+    return len(words_after_negation) <= 8
