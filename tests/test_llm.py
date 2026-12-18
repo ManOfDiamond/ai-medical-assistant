@@ -1,4 +1,3 @@
-
 """Mocked tests for llm/router.py and llm/gemini_llm.py (no live API calls)."""
 
 from types import SimpleNamespace
@@ -524,3 +523,208 @@ class TestMalformedInputAndErrors:
         )
 
         assert reply == gemini_llm.ERROR_RESPONSE
+
+
+class TestStreamingFallbackRegression:
+    """Regression tests for safe streaming fallback after provider failures."""
+
+    def test_primary_exception_before_content_falls_back(self, monkeypatch):
+        calls = []
+
+        def primary(*args, **kwargs):
+            calls.append("primary")
+
+            def generate():
+                raise RuntimeError("primary failed before content")
+                yield  # pragma: no cover
+
+            return generate()
+
+        def secondary(*args, **kwargs):
+            calls.append("secondary")
+            return iter(["secondary response"])
+
+        monkeypatch.setattr(router, "_PROVIDERS", {
+            "gemini": primary,
+            "openai": secondary,
+        })
+        monkeypatch.setattr(router, "_FALLBACK_ORDER", ["gemini", "openai"])
+        monkeypatch.setenv("LLM_PROVIDER", "gemini")
+
+        chunks = list(router.get_llm_response(
+            "SYSTEM", [{"role": "user", "content": "hello"}], stream=True
+        ))
+
+        assert chunks == ["secondary response"]
+        assert calls == ["primary", "secondary"]
+
+    def test_primary_partial_content_then_exception_does_not_fallback(
+        self, monkeypatch
+    ):
+        calls = []
+
+        def primary(*args, **kwargs):
+            calls.append("primary")
+
+            def generate():
+                yield "first chunk"
+                yield "second chunk"
+                raise RuntimeError("primary interrupted")
+
+            return generate()
+
+        def secondary(*args, **kwargs):
+            calls.append("secondary")
+            return iter(["secondary response"])
+
+        monkeypatch.setattr(router, "_PROVIDERS", {
+            "gemini": primary,
+            "openai": secondary,
+        })
+        monkeypatch.setattr(router, "_FALLBACK_ORDER", ["gemini", "openai"])
+        monkeypatch.setenv("LLM_PROVIDER", "gemini")
+
+        chunks = list(router.get_llm_response(
+            "SYSTEM", [{"role": "user", "content": "hello"}], stream=True
+        ))
+
+        assert chunks == ["first chunk", "second chunk"]
+        assert calls == ["primary"]
+
+    def test_primary_error_marker_before_content_falls_back(self, monkeypatch):
+        calls = []
+
+        def primary(*args, **kwargs):
+            calls.append("primary")
+            return iter([router.ERROR_RESPONSE])
+
+        def secondary(*args, **kwargs):
+            calls.append("secondary")
+            return iter(["secondary response"])
+
+        monkeypatch.setattr(router, "_PROVIDERS", {
+            "gemini": primary,
+            "openai": secondary,
+        })
+        monkeypatch.setattr(router, "_FALLBACK_ORDER", ["gemini", "openai"])
+        monkeypatch.setenv("LLM_PROVIDER", "gemini")
+
+        chunks = list(router.get_llm_response(
+            "SYSTEM", [{"role": "user", "content": "hello"}], stream=True
+        ))
+
+        assert chunks == ["secondary response"]
+        assert calls == ["primary", "secondary"]
+
+    def test_primary_partial_content_then_error_marker_stops_without_fallback(
+        self, monkeypatch
+    ):
+        calls = []
+
+        def primary(*args, **kwargs):
+            calls.append("primary")
+            return iter(["first chunk", "second chunk", router.ERROR_RESPONSE])
+
+        def secondary(*args, **kwargs):
+            calls.append("secondary")
+            return iter(["secondary response"])
+
+        monkeypatch.setattr(router, "_PROVIDERS", {
+            "gemini": primary,
+            "openai": secondary,
+        })
+        monkeypatch.setattr(router, "_FALLBACK_ORDER", ["gemini", "openai"])
+        monkeypatch.setenv("LLM_PROVIDER", "gemini")
+
+        chunks = list(router.get_llm_response(
+            "SYSTEM", [{"role": "user", "content": "hello"}], stream=True
+        ))
+
+        assert chunks == ["first chunk", "second chunk"]
+        assert router.ERROR_RESPONSE not in chunks
+        assert calls == ["primary"]
+
+    def test_secondary_partial_content_then_exception_does_not_retry(
+        self, monkeypatch
+    ):
+        calls = []
+
+        def primary(*args, **kwargs):
+            calls.append("primary")
+            return iter([router.ERROR_RESPONSE])
+
+        def secondary(*args, **kwargs):
+            calls.append("secondary")
+
+            def generate():
+                yield "secondary first chunk"
+                raise RuntimeError("secondary interrupted")
+
+            return generate()
+
+        monkeypatch.setattr(router, "_PROVIDERS", {
+            "gemini": primary,
+            "openai": secondary,
+        })
+        monkeypatch.setattr(router, "_FALLBACK_ORDER", ["gemini", "openai"])
+        monkeypatch.setenv("LLM_PROVIDER", "gemini")
+
+        chunks = list(router.get_llm_response(
+            "SYSTEM", [{"role": "user", "content": "hello"}], stream=True
+        ))
+
+        assert chunks == ["secondary first chunk"]
+        assert router.ERROR_RESPONSE not in chunks
+        assert calls == ["primary", "secondary"]
+
+    def test_both_providers_fail_before_content_returns_error_marker(
+        self, monkeypatch
+    ):
+        calls = []
+
+        def primary(*args, **kwargs):
+            calls.append("primary")
+            return iter([router.ERROR_RESPONSE])
+
+        def secondary(*args, **kwargs):
+            calls.append("secondary")
+            return iter([router.ERROR_RESPONSE])
+
+        monkeypatch.setattr(router, "_PROVIDERS", {
+            "gemini": primary,
+            "openai": secondary,
+        })
+        monkeypatch.setattr(router, "_FALLBACK_ORDER", ["gemini", "openai"])
+        monkeypatch.setenv("LLM_PROVIDER", "gemini")
+
+        chunks = list(router.get_llm_response(
+            "SYSTEM", [{"role": "user", "content": "hello"}], stream=True
+        ))
+
+        assert chunks == [router.ERROR_RESPONSE]
+        assert calls == ["primary", "secondary"]
+
+    def test_normal_streaming_is_unchanged(self, monkeypatch):
+        calls = []
+
+        def primary(*args, **kwargs):
+            calls.append("primary")
+            return iter(["chunk one", "chunk two", "chunk three"])
+
+        def secondary(*args, **kwargs):
+            calls.append("secondary")
+            return iter(["unexpected fallback"])
+
+        monkeypatch.setattr(router, "_PROVIDERS", {
+            "gemini": primary,
+            "openai": secondary,
+        })
+        monkeypatch.setattr(router, "_FALLBACK_ORDER", ["gemini", "openai"])
+        monkeypatch.setenv("LLM_PROVIDER", "gemini")
+
+        chunks = list(router.get_llm_response(
+            "SYSTEM", [{"role": "user", "content": "hello"}], stream=True
+        ))
+
+        assert chunks == ["chunk one", "chunk two", "chunk three"]
+        assert calls == ["primary"]
