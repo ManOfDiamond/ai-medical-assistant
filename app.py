@@ -10,8 +10,17 @@ from views.sidebar import render_sidebar
 # ---------- LOAD ENV ----------
 load_dotenv()
 
-if not os.getenv("GEMINI_API_KEY"):
-    st.error("❌ GEMINI_API_KEY not found in .env file")
+# Resolve preferred provider from environment
+llm_provider = os.getenv("LLM_PROVIDER", "gemini")
+
+# Validate that at least one provider's API key is available
+has_gemini_key = bool(os.getenv("GEMINI_API_KEY"))
+has_openai_key = bool(os.getenv("OPENAI_API_KEY"))
+
+if not (has_gemini_key or has_openai_key):
+    st.error(
+        "❌ No LLM API key found. Set GEMINI_API_KEY or OPENAI_API_KEY in .env file."
+    )
     st.stop()
 
 # ---------- PAGE CONFIG ----------
