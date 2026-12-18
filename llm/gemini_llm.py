@@ -1,3 +1,5 @@
+"""Gemini provider implementing the common LLM interface."""
+
 import os
 import google.generativeai as genai
 import streamlit as st
@@ -65,7 +67,17 @@ def _stream_chunks(model, parts):
 
 
 def gemini_response(system_prompt, messages, image=None, stream=False):
-    """Generate a response (or text chunk generator when stream=True) using Gemini."""
+    """Generate a response using Gemini.
+
+    Args:
+        system_prompt: The system prompt/instructions.
+        messages: Conversation history as list of {"role": ..., "content": ...}.
+        image: Optional PIL Image object for multimodal input.
+        stream: If True, returns a generator of text chunks.
+
+    Returns:
+        String response or generator of chunks when stream=True.
+    """
     parts = _build_parts(system_prompt, messages, image=image)
 
     try:
