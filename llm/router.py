@@ -9,7 +9,7 @@ unconfigured.
 
 import os
 
-from llm.gemini_llm import gemini_response, ERROR_RESPONSE
+from llm.gemini_llm import gemini_response, ERROR_RESPONSE, AUTH_ERROR_RESPONSE, AuthError
 from llm.openai_llm import openai_response
 
 
@@ -95,8 +95,17 @@ def get_llm_response(
 
             return result
 
+        except AuthError:
+            # Authentication/configuration failure: do not retry or fallback.
+            # Preserve the distinction between auth errors and transient errors.
+            if stream:
+                return iter([AUTH_ERROR_RESPONSE])
+            return AUTH_ERROR_RESPONSE
+
         except ValueError:
-            # Configuration errors or unsupported inputs.
+            # Configuration errors or unsupported inputs (e.g. missing API key).
+            # Fall back per existing project design: missing/unconfigured key
+            # allows fallback to the secondary provider.
             continue
 
         except Exception:

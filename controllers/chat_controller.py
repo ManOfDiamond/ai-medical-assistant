@@ -75,3 +75,26 @@ def handle_user_message(prompt, image_data=None, stream=False):
     st.session_state.severity_trend.append(len(symptoms))
     save_data(st.session_state.severity_trend)
     return answer
+
+
+def handle_stream_complete(prompt: str, answer: str) -> str:
+    """Complete post-stream processing for a successful streamed response.
+
+    Runs symptom extraction, updates severity trend, and saves health data
+    exactly once — only called after the stream has completed successfully
+    and the full assistant answer has been saved to chat history.
+    Never called for interrupted or errored responses.
+    """
+    st.session_state.messages.append(
+        {"role": "assistant", "content": answer}
+    )
+
+    try:
+        symptoms = extract_symptoms(prompt)
+        st.session_state.severity_trend.append(len(symptoms))
+        save_data(st.session_state.severity_trend)
+    except Exception:
+        # Post-response persistence must never prevent the chat history
+        # (including emergency red_flags) from re-rendering after st.rerun().
+        pass
+    return answer
