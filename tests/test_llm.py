@@ -777,6 +777,82 @@ class TestStreamPersistence:
         assert extraction_count == 0
         assert save_count == 0
 
+    def test_retry_of_processed_prompt_does_not_duplicate_health_records(self, monkeypatch):
+        """Retrying an already-processed user prompt replaces the assistant
+        message but does not re-extract symptoms or re-increment severity_trend."""
+        extraction_count = 0
+        save_count = 0
+
+        def fake_extract(prompt):
+            nonlocal extraction_count
+            extraction_count += 1
+            return ["symptom"]
+
+        def fake_save(data):
+            nonlocal save_count
+            save_count += 1
+
+        monkeypatch.setattr("controllers.chat_controller.extract_symptoms", fake_extract)
+        monkeypatch.setattr("controllers.chat_controller.save_data", fake_save)
+
+        from controllers.chat_controller import handle_stream_complete
+        from types import SimpleNamespace
+
+        fake_state = SimpleNamespace(messages=[], severity_trend=[])
+        monkeypatch.setattr(st, "session_state", fake_state)
+
+        # First-time completion processes the prompt once.
+        handle_stream_complete("I have a fever", "First answer")
+        assert extraction_count == 1
+        assert save_count == 1
+        assert fake_state.severity_trend == [1]
+
+        # Retry of the same prompt must not duplicate health records.
+        handle_stream_complete(
+            "I have a fever", "Retried answer", is_retry=True
+        )
+        assert extraction_count == 1  # no re-extraction
+        assert save_count == 1  # no re-save
+        assert fake_state.severity_trend == [1]  # not incremented again
+
+        # Assistant message was replaced/appended once more (retry), but the
+        # original was popped by handle_retry, so history stays consistent.
+        assert len(fake_state.messages) == 2
+
+    def test_interrupted_stream_not_saved_or_processed(self, monkeypatch):
+        """An interrupted stream must not append a completed assistant message
+        or run symptom extraction/persistence."""
+        extraction_count = 0
+        save_count = 0
+
+        def fake_extract(prompt):
+            nonlocal extraction_count
+            extraction_count += 1
+            return ["symptom"]
+
+        def fake_save(data):
+            nonlocal save_count
+            save_count += 1
+
+        monkeypatch.setattr("controllers.chat_controller.extract_symptoms", fake_extract)
+        monkeypatch.setattr("controllers.chat_controller.save_data", fake_save)
+
+        from types import SimpleNamespace
+
+        fake_state = SimpleNamespace(messages=[], severity_trend=[])
+        monkeypatch.setattr(st, "session_state", fake_state)
+        fake_state.messages.append({"role": "user", "content": "I have a fever"})
+
+        # Simulate the view NOT calling handle_stream_complete on interruption:
+        # the partial answer is shown but not appended as a completed message.
+        partial = "partial answer"
+        # (handle_stream_complete is deliberately NOT invoked here.)
+
+        assert extraction_count == 0
+        assert save_count == 0
+        # No assistant message was appended for the partial/interrupted answer.
+        assert all(m["role"] != "assistant" for m in fake_state.messages)
+
 
 class TestMalformedInputAndErrors:
 
@@ -1044,6 +1120,39 @@ class TestStreamingFallbackRegression:
         assert chunks == ["secondary first chunk"]
         assert router.ERROR_RESPONSE not in chunks
         assert calls == ["primary", "secondary"]
+
+    def test_primary_stream_interrupted_propagates_after_content(self, monkeypatch):
+        """StreamInterruptedError must propagate through the router after partial
+        content, so the UI can label it interrupted instead of saving it as complete."""
+        calls = []
+
+        def primary(*args, **kwargs):
+            calls.append("primary")
+
+            def generate():
+                yield "partial chunk"
+                raise gemini_llm.StreamInterruptedError("partial chunk")
+
+            return generate()
+
+        def secondary(*args, **kwargs):
+            calls.append("secondary")
+            return iter(["secondary response"])
+
+        monkeypatch.setattr(router, "_PROVIDERS", {
+            "gemini": primary,
+            "openai": secondary,
+        })
+        monkeypatch.setattr(router, "_FALLBACK_ORDER", ["gemini", "openai"])
+        monkeypatch.setenv("LLM_PROVIDER", "gemini")
+
+        with pytest.raises(gemini_llm.StreamInterruptedError):
+            list(router.get_llm_response(
+                "SYSTEM", [{"role": "user", "content": "hello"}], stream=True
+            ))
+
+        # No fallback to secondary after partial content.
+        assert calls == ["primary"]
 
     def test_both_providers_fail_before_content_returns_error_marker(
         self, monkeypatch

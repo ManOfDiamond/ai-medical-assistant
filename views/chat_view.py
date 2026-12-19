@@ -112,7 +112,9 @@ def render_chat_view():
                  if m["role"] == "user"),
                 "",
             )
-            answer = handle_stream_complete(user_prompt, answer)
+            answer = handle_stream_complete(
+                user_prompt, answer, is_retry=True
+            )
         st.rerun()
 
     if prompt := st.chat_input("Describe your symptoms..."):

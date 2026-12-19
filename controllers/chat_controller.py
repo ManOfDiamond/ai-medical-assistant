@@ -74,25 +74,48 @@ def handle_user_message(prompt, image_data=None, stream=False):
     symptoms = extract_symptoms(prompt)
     st.session_state.severity_trend.append(len(symptoms))
     save_data(st.session_state.severity_trend)
+    _ensure_processed_prompts().add(prompt)
     return answer
 
 
-def handle_stream_complete(prompt: str, answer: str) -> str:
+def _ensure_processed_prompts() -> set:
+    """Return the session-state set of user prompts already processed."""
+    if not hasattr(st.session_state, "_processed_user_prompts"):
+        st.session_state._processed_user_prompts = set()
+    return st.session_state._processed_user_prompts
+
+
+def handle_stream_complete(
+    prompt: str,
+    answer: str,
+    is_retry: bool = False,
+) -> str:
     """Complete post-stream processing for a successful streamed response.
 
     Runs symptom extraction, updates severity trend, and saves health data
     exactly once — only called after the stream has completed successfully
     and the full assistant answer has been saved to chat history.
     Never called for interrupted or errored responses.
+
+    For retries (``is_retry=True``) of a user prompt whose symptoms were
+    already processed, the assistant message is replaced but the health
+    dashboard is not double-counted: symptom extraction, severity-trend
+    increment, and persistence are skipped for prompts already in
+    ``_processed_user_prompts``.
     """
     st.session_state.messages.append(
         {"role": "assistant", "content": answer}
     )
 
+    if is_retry and prompt in _ensure_processed_prompts():
+        # Retry for an already-processed prompt: do not duplicate health records.
+        return answer
+
     try:
         symptoms = extract_symptoms(prompt)
         st.session_state.severity_trend.append(len(symptoms))
         save_data(st.session_state.severity_trend)
+        _ensure_processed_prompts().add(prompt)
     except Exception:
         # Post-response persistence must never prevent the chat history
         # (including emergency red_flags) from re-rendering after st.rerun().
