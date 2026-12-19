@@ -1,6 +1,41 @@
 import streamlit as st
 from PIL import Image
 from controllers.chat_controller import handle_retry, handle_user_message
+from llm.gemini_llm import StreamError, StreamInterruptedError, ERROR_RESPONSE
+
+STREAM_ERROR_MESSAGE = (
+    "We're having trouble reaching the model. Please try again shortly."
+)
+
+STREAM_INTERRUPTED_MESSAGE = (
+    "The response was interrupted partway through. "
+    "Please try again — partial answers should not be treated as complete."
+)
+
+
+def _render_streaming_answer(response) -> str:
+    """Render response (stream or string) and return the full text.
+
+    Checks for the ERROR_RESPONSE marker in both strings and streams.
+    StreamError / StreamInterruptedError propagate out, so the caller
+    can render st.error() and avoid saving errors to history.
+    """
+    if isinstance(response, str):
+        if response == ERROR_RESPONSE:
+            raise StreamError("LLM returned error marker string")
+        with st.chat_message("assistant"):
+            st.markdown(response)
+        return response
+
+    def _wrap_stream(stream):
+        for chunk in stream:
+            if chunk == ERROR_RESPONSE:
+                raise StreamError("Stream yielded error marker chunk")
+            yield chunk
+
+    with st.chat_message("assistant"):
+        full_text = st.write_stream(_wrap_stream(response))
+    return full_text or ""
 
 
 def render_chat_view():
@@ -45,17 +80,47 @@ def render_chat_view():
             retry = True
 
     if retry:
-        with st.spinner("Generating response..."):
-            handle_retry(image_data)
+        generator = handle_retry(image_data, stream=True)
+        try:
+            answer = _render_streaming_answer(generator)
+        except StreamInterruptedError as exc:
+            st.error(STREAM_INTERRUPTED_MESSAGE)
+            if exc.partial_text:
+                st.caption(
+                    "Partially streamed content before interruption:"
+                )
+                st.markdown(exc.partial_text)
+            answer = exc.partial_text
+        except StreamError:
+            st.error(STREAM_ERROR_MESSAGE)
+            answer = ""
+        else:
+            st.session_state.messages.append(
+                {"role": "assistant", "content": answer}
+            )
         st.rerun()
 
     if prompt := st.chat_input("Describe your symptoms..."):
         with st.chat_message("user"):
             st.markdown(prompt)
 
-        with st.spinner("Analyzing..."):
-            answer = handle_user_message(prompt, image_data)
-            with st.chat_message("assistant"):
-                st.markdown(answer)
+        generator = handle_user_message(prompt, image_data, stream=True)
+        try:
+            answer = _render_streaming_answer(generator)
+        except StreamInterruptedError as exc:
+            st.error(STREAM_INTERRUPTED_MESSAGE)
+            if exc.partial_text:
+                st.caption(
+                    "Partially streamed content before interruption:"
+                )
+                st.markdown(exc.partial_text)
+            answer = exc.partial_text
+        except StreamError:
+            st.error(STREAM_ERROR_MESSAGE)
+            answer = ""
+        else:
+            st.session_state.messages.append(
+                {"role": "assistant", "content": answer}
+            )
 
         st.rerun()

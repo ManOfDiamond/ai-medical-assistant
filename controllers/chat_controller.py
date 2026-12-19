@@ -19,35 +19,54 @@ def _get_llm_messages(messages: list) -> list:
     ]
 
 
-def handle_retry(image_data=None):
-    """Handle retry request by regenerating response for previous conversation."""
+def handle_retry(image_data=None, stream=False):
+    """Handle retry request by regenerating response for previous conversation.
+
+    When ``stream`` is True, returns the generator produced by the LLM router
+    instead of appending an assistant message. The view is responsible for
+    consuming the stream and saving the accumulated response once complete.
+    """
     if st.session_state.messages and st.session_state.messages[-1]["role"] == "assistant":
         st.session_state.messages.pop()
 
-    answer = get_llm_response(
+    return get_llm_response(
         SYSTEM_PROMPT,
         _get_llm_messages(st.session_state.messages),
-        image_data
+        image_data,
+        stream=stream,
     )
-    st.session_state.messages.append(
-        {"role": "assistant", "content": answer}
-    )
-    return answer
 
 
-def handle_user_message(prompt, image_data=None):
-    """Process user message, fetch LLM response, extract symptoms, update trend and save data."""
+def handle_user_message(prompt, image_data=None, stream=False):
+    """Process user message, fetch LLM response, extract symptoms, update trend and save data.
+
+    When ``stream`` is True, returns the generator produced by the LLM router
+    instead of appending an assistant message. The view is responsible for
+    consuming the stream, saving the accumulated response, and running symptom
+    extraction once the stream completes. Symptom extraction, trend tracking and
+    saving happen only for the completed (non-stream) path so partial streamed
+    content is never counted as finished.
+    """
     # Append user message to session state with red_flags field
     user_message = {"role": "user", "content": prompt, "red_flags": red_flag(prompt)}
     st.session_state.messages.append(user_message)
 
-    # Pass cleaned messages (role + content only) to LLM
+    # Streaming: return the generator so the view can render chunks incrementally.
+    # Do not append an assistant message or run symptom extraction here.
+    if stream:
+        return get_llm_response(
+            SYSTEM_PROMPT,
+            _get_llm_messages(st.session_state.messages),
+            image_data,
+            stream=True,
+        )
+
+    # Non-streaming: preserve existing behavior exactly.
     answer = get_llm_response(
         SYSTEM_PROMPT,
         _get_llm_messages(st.session_state.messages),
-        image_data
+        image_data,
     )
-
     st.session_state.messages.append(
         {"role": "assistant", "content": answer}
     )
