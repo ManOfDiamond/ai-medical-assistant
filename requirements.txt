@@ -3,6 +3,6 @@ openai
 python-dotenv
 pypdf
 matplotlib
-google-generativeai
+google-genai
 Pillow
 pytest

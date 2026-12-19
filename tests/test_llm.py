@@ -1,37 +1,55 @@
 """Mocked tests for llm/router.py and llm/gemini_llm.py (no live API calls)."""
 
+import io
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from google.genai import types
+from PIL import Image
 
 from llm import gemini_llm, openai_llm, router
 
 
+def _patch_genai_client(monkeypatch):
+    """Replace genai.Client with a factory returning a MagicMock client."""
+    configured_keys = []
+    mock_client = MagicMock()
+
+    def make_client(api_key=None, **kwargs):
+        configured_keys.append(api_key)
+        return mock_client
+
+    monkeypatch.setattr(gemini_llm.genai, "Client", make_client)
+    return mock_client, configured_keys
+
+
+def _png_image():
+    """Return a tiny in-memory PIL image (no format, like a generated image)."""
+    return Image.new("RGB", (2, 2), color="red")
+
+
+def _jpeg_image():
+    """Return a tiny PIL image loaded from JPEG bytes (format == 'JPEG')."""
+    buf = io.BytesIO()
+    Image.new("RGB", (2, 2), color="blue").save(buf, format="JPEG")
+    buf.seek(0)
+    return Image.open(buf)
+
+
 @pytest.fixture
 def mock_gemini(monkeypatch):
-    """Patch st.secrets, genai.configure, and genai.GenerativeModel."""
-    configured_keys = []
-    mock_model = MagicMock()
-
+    """Patch st.secrets and genai.Client."""
     monkeypatch.setattr(
         gemini_llm.st,
         "secrets",
         {"GEMINI_API_KEY": "fake-secret-key"},
     )
-    monkeypatch.setattr(
-        gemini_llm.genai,
-        "configure",
-        lambda api_key: configured_keys.append(api_key),
-    )
-    monkeypatch.setattr(
-        gemini_llm.genai,
-        "GenerativeModel",
-        lambda model_name: mock_model,
-    )
+    mock_client, configured_keys = _patch_genai_client(monkeypatch)
 
     return SimpleNamespace(
-        model=mock_model,
+        client=mock_client,
+        models=mock_client.models,
         configured_keys=configured_keys,
     )
 
@@ -69,7 +87,7 @@ def mock_openai(monkeypatch):
 class TestGeminiAndRouterSuccess:
 
     def test_router_and_gemini_success_with_image(self, mock_gemini):
-        mock_gemini.model.generate_content.return_value = SimpleNamespace(
+        mock_gemini.models.generate_content.return_value = SimpleNamespace(
             text="  Stay hydrated.  "
         )
 
@@ -82,30 +100,66 @@ class TestGeminiAndRouterSuccess:
             {"role": "system", "content": "ignored in parts"},
         ]
 
-        fake_image = object()
-
         reply = router.get_llm_response(
             "SYSTEM",
             messages,
-            image=fake_image,
+            image=_png_image(),
         )
 
         assert reply == "Stay hydrated."
         assert mock_gemini.configured_keys == ["fake-secret-key"]
 
-        called_parts = (
-            mock_gemini.model.generate_content.call_args.args[0]
-        )
+        call = mock_gemini.models.generate_content.call_args
+        assert call.kwargs["model"] == gemini_llm.DEFAULT_GEMINI_MODEL
 
-        assert called_parts == [
+        called_parts = call.kwargs["contents"]
+        assert called_parts[:3] == [
             "SYSTEM",
             "I have a fever.",
             "Rest and monitor temperature.",
-            fake_image,
         ]
 
+        image_part = called_parts[3]
+        assert isinstance(image_part, types.Part)
+        assert image_part.inline_data.mime_type == "image/png"
+        assert image_part.inline_data.data.startswith(b"\x89PNG")
+        assert len(called_parts) == 4
+
+    def test_text_only_request_uses_model_per_call(self, mock_gemini):
+        mock_gemini.models.generate_content.return_value = SimpleNamespace(
+            text="Text reply"
+        )
+
+        reply = gemini_llm.gemini_response(
+            "SYSTEM",
+            [{"role": "user", "content": "hi"}],
+        )
+
+        assert reply == "Text reply"
+        mock_gemini.models.generate_content.assert_called_once_with(
+            model=gemini_llm.DEFAULT_GEMINI_MODEL,
+            contents=["SYSTEM", "hi"],
+        )
+
+    def test_jpeg_image_keeps_jpeg_mime_type(self, mock_gemini):
+        mock_gemini.models.generate_content.return_value = SimpleNamespace(
+            text="OK"
+        )
+
+        gemini_llm.gemini_response(
+            "SYSTEM",
+            [{"role": "user", "content": "What is this rash?"}],
+            image=_jpeg_image(),
+        )
+
+        image_part = (
+            mock_gemini.models.generate_content.call_args.kwargs["contents"][-1]
+        )
+        assert image_part.inline_data.mime_type == "image/jpeg"
+        assert image_part.inline_data.data.startswith(b"\xff\xd8")
+
     def test_empty_response_returns_fallback_message(self, mock_gemini):
-        mock_gemini.model.generate_content.return_value = SimpleNamespace(
+        mock_gemini.models.generate_content.return_value = SimpleNamespace(
             text=""
         )
 
@@ -117,26 +171,12 @@ class TestGeminiAndRouterSuccess:
         assert reply == gemini_llm.EMPTY_RESPONSE
 
     def test_env_fallback_when_secrets_missing(self, monkeypatch):
-        mock_model = MagicMock()
-        mock_model.generate_content.return_value = SimpleNamespace(
-            text="OK"
-        )
-
-        configured_keys = []
-
         monkeypatch.setattr(gemini_llm.st, "secrets", {})
         monkeypatch.setenv("GEMINI_API_KEY", "env-fallback-key")
 
-        monkeypatch.setattr(
-            gemini_llm.genai,
-            "configure",
-            lambda api_key: configured_keys.append(api_key),
-        )
-
-        monkeypatch.setattr(
-            gemini_llm.genai,
-            "GenerativeModel",
-            lambda _: mock_model,
+        mock_client, configured_keys = _patch_genai_client(monkeypatch)
+        mock_client.models.generate_content.return_value = SimpleNamespace(
+            text="OK"
         )
 
         reply = gemini_llm.gemini_response(
@@ -215,7 +255,7 @@ class TestOpenAIProviderSuccess:
 class TestProviderSelection:
 
     def test_explicit_gemini_selection(self, mock_gemini, monkeypatch):
-        mock_gemini.model.generate_content.return_value = SimpleNamespace(
+        mock_gemini.models.generate_content.return_value = SimpleNamespace(
             text="Gemini result"
         )
 
@@ -281,7 +321,7 @@ class TestFallback:
     ):
         """Router falls back to OpenAI when Gemini raises a runtime exception."""
 
-        mock_gemini.model.generate_content.side_effect = RuntimeError(
+        mock_gemini.models.generate_content.side_effect = RuntimeError(
             "Gemini down"
         )
 
@@ -329,7 +369,7 @@ class TestFallback:
     ):
         """Router returns ERROR_RESPONSE when both providers fail."""
 
-        mock_gemini.model.generate_content.side_effect = RuntimeError(
+        mock_gemini.models.generate_content.side_effect = RuntimeError(
             "Gemini down"
         )
 
@@ -358,7 +398,7 @@ class TestFallback:
     ):
         """Router returns ERROR_RESPONSE iterator when streaming both fail."""
 
-        mock_gemini.model.generate_content.side_effect = RuntimeError(
+        mock_gemini.models.generate_content_stream.side_effect = RuntimeError(
             "Gemini down"
         )
 
@@ -391,19 +431,17 @@ class TestFallback:
     ):
         """Router falls back to Gemini when OpenAI rejects image input."""
 
-        mock_gemini.model.generate_content.return_value = SimpleNamespace(
+        mock_gemini.models.generate_content.return_value = SimpleNamespace(
             text="Stay hydrated."
         )
 
         monkeypatch.setenv("LLM_PROVIDER", "openai")
         monkeypatch.setenv("OPENAI_API_KEY", "sk-test-key")
 
-        fake_image = object()
-
         reply = router.get_llm_response(
             "SYSTEM",
             [{"role": "user", "content": "hi"}],
-            image=fake_image,
+            image=_png_image(),
         )
 
         assert reply == "Stay hydrated."
@@ -412,7 +450,7 @@ class TestFallback:
 class TestStreaming:
 
     def test_streaming_yields_non_empty_chunks(self, mock_gemini):
-        mock_gemini.model.generate_content.return_value = iter(
+        mock_gemini.models.generate_content_stream.return_value = iter(
             [
                 SimpleNamespace(text="Possible cause: "),
                 SimpleNamespace(text=""),
@@ -434,13 +472,35 @@ class TestStreaming:
             "viral infection.",
         ]
 
-        assert (
-            mock_gemini.model.generate_content.call_args.kwargs
-            == {"stream": True}
+        mock_gemini.models.generate_content_stream.assert_called_once_with(
+            model=gemini_llm.DEFAULT_GEMINI_MODEL,
+            contents=["SYSTEM", "fever"],
+        )
+        mock_gemini.models.generate_content.assert_not_called()
+
+    def test_streaming_with_image_sends_image_part(self, mock_gemini):
+        mock_gemini.models.generate_content_stream.return_value = iter(
+            [SimpleNamespace(text="Looks like a mild rash.")]
         )
 
+        chunks = list(
+            gemini_llm.gemini_response(
+                "SYSTEM",
+                [{"role": "user", "content": "What is this?"}],
+                image=_png_image(),
+                stream=True,
+            )
+        )
+
+        assert chunks == ["Looks like a mild rash."]
+        contents = (
+            mock_gemini.models.generate_content_stream.call_args.kwargs["contents"]
+        )
+        assert contents[:2] == ["SYSTEM", "What is this?"]
+        assert contents[2].inline_data.mime_type == "image/png"
+
     def test_streaming_empty_yields_fallback(self, mock_gemini):
-        mock_gemini.model.generate_content.return_value = iter(
+        mock_gemini.models.generate_content_stream.return_value = iter(
             [SimpleNamespace(text="")]
         )
 
@@ -455,7 +515,7 @@ class TestStreaming:
         assert chunks == [gemini_llm.EMPTY_RESPONSE]
 
     def test_streaming_api_error_yields_error_message(self, mock_gemini):
-        mock_gemini.model.generate_content.side_effect = RuntimeError(
+        mock_gemini.models.generate_content_stream.side_effect = RuntimeError(
             "stream interrupted"
         )
 
@@ -502,7 +562,7 @@ class TestMalformedInputAndErrors:
             )
 
     def test_api_exception_returns_error_string(self, mock_gemini):
-        mock_gemini.model.generate_content.side_effect = RuntimeError(
+        mock_gemini.models.generate_content.side_effect = RuntimeError(
             "429 quota exceeded"
         )
 
