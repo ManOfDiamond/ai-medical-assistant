@@ -454,20 +454,116 @@ class TestStreaming:
 
         assert chunks == [gemini_llm.EMPTY_RESPONSE]
 
-    def test_streaming_api_error_yields_error_message(self, mock_gemini):
+    def test_streaming_api_error_yields_error_message(self, mock_gemini, monkeypatch):
+        monkeypatch.setattr(gemini_llm.time, "sleep", lambda s: None)
         mock_gemini.model.generate_content.side_effect = RuntimeError(
             "stream interrupted"
         )
 
-        chunks = list(
+        generator = gemini_llm.gemini_response(
+            "SYSTEM",
+            [{"role": "user", "content": "hi"}],
+            stream=True,
+        )
+
+        with pytest.raises(gemini_llm.StreamError):
+            list(generator)
+
+
+class TestGeminiStreamingAndRetry:
+    """Tests for Gemini streaming, exponential backoff, and partial interruption safety."""
+
+    def test_streaming_uses_stream_true(self, mock_gemini):
+        mock_gemini.model.generate_content.return_value = [
+            SimpleNamespace(text="chunk1")
+        ]
+
+        generator = gemini_llm.gemini_response(
+            "SYSTEM",
+            [{"role": "user", "content": "hi"}],
+            stream=True,
+        )
+        chunks = list(generator)
+
+        assert chunks == ["chunk1"]
+        called_kwargs = mock_gemini.model.generate_content.call_args.kwargs
+        assert called_kwargs.get("stream") is True
+
+    def test_transient_error_before_content_is_retried(self, mock_gemini, monkeypatch):
+        sleeps = []
+        monkeypatch.setattr(gemini_llm.time, "sleep", lambda s: sleeps.append(s))
+
+        # First two calls raise transient 429 error, third succeeds
+        mock_gemini.model.generate_content.side_effect = [
+            RuntimeError("429 Rate Limit Exceeded"),
+            RuntimeError("Rate limit hit"),
+            [SimpleNamespace(text="Recovered chunk")],
+        ]
+
+        generator = gemini_llm.gemini_response(
+            "SYSTEM",
+            [{"role": "user", "content": "hi"}],
+            stream=True,
+        )
+        chunks = list(generator)
+
+        assert chunks == ["Recovered chunk"]
+        assert len(sleeps) == 2
+        assert mock_gemini.model.generate_content.call_count == 3
+
+    def test_transient_error_after_content_not_retried(self, mock_gemini, monkeypatch):
+        sleeps = []
+        monkeypatch.setattr(gemini_llm.time, "sleep", lambda s: sleeps.append(s))
+
+        def mock_generate(*args, **kwargs):
+            yield SimpleNamespace(text="First chunk")
+            raise RuntimeError("429 Rate Limit during stream")
+
+        mock_gemini.model.generate_content.side_effect = mock_generate
+
+        generator = gemini_llm.gemini_response(
+            "SYSTEM",
+            [{"role": "user", "content": "hi"}],
+            stream=True,
+        )
+
+        with pytest.raises(gemini_llm.StreamInterruptedError) as exc_info:
+            list(generator)
+
+        assert exc_info.value.partial_text == "First chunk"
+        assert len(sleeps) == 0  # No retry after partial content
+        assert mock_gemini.model.generate_content.call_count == 1
+
+    def test_permanent_error_not_retried(self, mock_gemini, monkeypatch):
+        sleeps = []
+        monkeypatch.setattr(gemini_llm.time, "sleep", lambda s: sleeps.append(s))
+
+        mock_gemini.model.generate_content.side_effect = RuntimeError(
+            "Invalid API key provided"
+        )
+
+        generator = gemini_llm.gemini_response(
+            "SYSTEM",
+            [{"role": "user", "content": "hi"}],
+            stream=True,
+        )
+
+        with pytest.raises(gemini_llm.StreamError):
+            list(generator)
+
+        assert len(sleeps) == 0
+        assert mock_gemini.model.generate_content.call_count == 1
+
+    def test_missing_api_key_raises_value_error_eagerly(self, monkeypatch):
+        monkeypatch.setattr(gemini_llm.st, "secrets", {})
+        monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+        with pytest.raises(ValueError, match="GEMINI_API_KEY is missing"):
             gemini_llm.gemini_response(
                 "SYSTEM",
                 [{"role": "user", "content": "hi"}],
                 stream=True,
             )
-        )
-
-        assert chunks == [gemini_llm.ERROR_RESPONSE]
 
 
 class TestMalformedInputAndErrors:
