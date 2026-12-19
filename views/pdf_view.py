@@ -63,6 +63,10 @@ def render_pdf_view():
                     try:
                         explanation = explain_report(report_text, stream=True)
                         answer = _render_streaming_answer(explanation)
+                        # PDF-specific completion: append assistant message once
+                        st.session_state.report_messages.append(
+                            {"role": "assistant", "content": answer}
+                        )
                     except StreamInterruptedError as exc:
                         st.error(STREAM_INTERRUPTED_MESSAGE)
                         if exc.partial_text:
@@ -77,8 +81,6 @@ def render_pdf_view():
                         else:
                             st.error(STREAM_ERROR_MESSAGE)
                         answer = ""
-                    else:
-                        answer = handle_stream_complete(answer, prompt=report_text)
                 st.rerun()
         else:
             # Display existing messages
@@ -106,8 +108,11 @@ def render_pdf_view():
                             st.error(STREAM_ERROR_MESSAGE)
                         answer = ""
                     else:
-                        ans = handle_stream_complete(answer, prompt=report_text)
-                    st.rerun()
+                        # PDF-specific completion: append assistant message once
+                        st.session_state.report_messages.append(
+                            {"role": "assistant", "content": answer}
+                        )
+                st.rerun()
             elif q := st.chat_input("Ask a follow-up question..."):
                 ask_pdf_followup(q, stream=True)
                 st.rerun()
