@@ -557,7 +557,7 @@ class TestStreaming:
 
         assert chunks == [gemini_llm.EMPTY_RESPONSE]
 
-def test_streaming_api_error_yields_error_message(self, mock_gemini, monkeypatch):
+    def test_streaming_api_error_yields_error_message(self, mock_gemini, monkeypatch):
         monkeypatch.setattr(gemini_llm.time, "sleep", lambda s: None)
         mock_gemini.models.generate_content_stream.side_effect = RuntimeError(
             "stream interrupted"
