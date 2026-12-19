@@ -1,8 +1,8 @@
 import streamlit as st
-from pypdf import PdfReader
 from prompts.pdf_prompt import PDF_PROMPT
 from prompts.pdf_chat_prompt import PDF_CHAT_PROMPT
 from llm.router import get_llm_response
+from utils.pdf_validation import PdfExtractionResult, process_pdf_upload
 
 
 def init_pdf_state():
@@ -16,11 +16,9 @@ def reset_pdf_state():
     st.session_state.report_messages = []
 
 
-def extract_pdf_text(uploaded_file) -> str:
-    """Extract text from uploaded PDF file, truncated to 12,000 characters."""
-    reader = PdfReader(uploaded_file)
-    report_text = "".join(p.extract_text() or "" for p in reader.pages)
-    return report_text[:12000]
+def extract_pdf_text(uploaded_file) -> PdfExtractionResult:
+    """Validate and extract (possibly truncated) text. Raises PdfValidationError."""
+    return process_pdf_upload(uploaded_file.name, uploaded_file.getvalue())
 
 
 def explain_report(report_text: str):
