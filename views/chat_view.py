@@ -1,6 +1,49 @@
 import streamlit as st
 from PIL import Image
-from controllers.chat_controller import handle_retry, handle_user_message
+from controllers.chat_controller import handle_retry, handle_user_message, handle_stream_complete
+from llm.gemini_llm import StreamError, StreamInterruptedError, ERROR_RESPONSE, AUTH_ERROR_RESPONSE
+
+STREAM_ERROR_MESSAGE = (
+    "We're having trouble reaching the model. Please try again shortly."
+)
+
+STREAM_AUTH_ERROR_MESSAGE = (
+    "Your API key is missing or invalid. Please check your provider configuration."
+)
+
+STREAM_INTERRUPTED_MESSAGE = (
+    "The response was interrupted partway through. "
+    "Please try again — partial answers should not be treated as complete."
+)
+
+
+def _render_streaming_answer(response) -> str:
+    """Render response (stream or string) and return the full text.
+
+    Checks for the ERROR_RESPONSE marker in both strings and streams.
+    StreamError / StreamInterruptedError propagate out, so the caller
+    can render st.error() and avoid saving errors to history.
+    """
+    if isinstance(response, str):
+        if response == ERROR_RESPONSE:
+            raise StreamError("LLM returned error marker string")
+        if response == AUTH_ERROR_RESPONSE:
+            raise StreamError(AUTH_ERROR_RESPONSE)
+        with st.chat_message("assistant"):
+            st.markdown(response)
+        return response
+
+    def _wrap_stream(stream):
+        for chunk in stream:
+            if chunk == ERROR_RESPONSE:
+                raise StreamError("Stream yielded error marker chunk")
+            if chunk == AUTH_ERROR_RESPONSE:
+                raise StreamError(AUTH_ERROR_RESPONSE)
+            yield chunk
+
+    with st.chat_message("assistant"):
+        full_text = st.write_stream(_wrap_stream(response))
+    return full_text or ""
 
 
 def render_chat_view():
@@ -45,17 +88,57 @@ def render_chat_view():
             retry = True
 
     if retry:
-        with st.spinner("Generating response..."):
-            handle_retry(image_data)
+        generator = handle_retry(image_data, stream=True)
+        try:
+            answer = _render_streaming_answer(generator)
+        except StreamInterruptedError as exc:
+            st.error(STREAM_INTERRUPTED_MESSAGE)
+            if exc.partial_text:
+                st.caption(
+                    "Partially streamed content before interruption:"
+                )
+                st.markdown(exc.partial_text)
+            answer = exc.partial_text
+        except StreamError as exc:
+            if str(exc) == AUTH_ERROR_RESPONSE:
+                st.error(STREAM_AUTH_ERROR_MESSAGE)
+            else:
+                st.error(STREAM_ERROR_MESSAGE)
+            answer = ""
+        else:
+            # Retry: the user message is already the last user message in history.
+            user_prompt = next(
+                (m["content"] for m in reversed(st.session_state.messages)
+                 if m["role"] == "user"),
+                "",
+            )
+            answer = handle_stream_complete(
+                user_prompt, answer, is_retry=True
+            )
         st.rerun()
 
     if prompt := st.chat_input("Describe your symptoms..."):
         with st.chat_message("user"):
             st.markdown(prompt)
 
-        with st.spinner("Analyzing..."):
-            answer = handle_user_message(prompt, image_data)
-            with st.chat_message("assistant"):
-                st.markdown(answer)
+        generator = handle_user_message(prompt, image_data, stream=True)
+        try:
+            answer = _render_streaming_answer(generator)
+        except StreamInterruptedError as exc:
+            st.error(STREAM_INTERRUPTED_MESSAGE)
+            if exc.partial_text:
+                st.caption(
+                    "Partially streamed content before interruption:"
+                )
+                st.markdown(exc.partial_text)
+            answer = exc.partial_text
+        except StreamError as exc:
+            if str(exc) == AUTH_ERROR_RESPONSE:
+                st.error(STREAM_AUTH_ERROR_MESSAGE)
+            else:
+                st.error(STREAM_ERROR_MESSAGE)
+            answer = ""
+        else:
+            answer = handle_stream_complete(prompt, answer)
 
         st.rerun()

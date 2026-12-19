@@ -9,7 +9,7 @@ unconfigured.
 
 import os
 
-from llm.gemini_llm import gemini_response, ERROR_RESPONSE
+from llm.gemini_llm import gemini_response, ERROR_RESPONSE, AUTH_ERROR_RESPONSE, AuthError, StreamInterruptedError
 from llm.openai_llm import openai_response
 
 
@@ -95,8 +95,17 @@ def get_llm_response(
 
             return result
 
+        except AuthError:
+            # Authentication/configuration failure: do not retry or fallback.
+            # Preserve the distinction between auth errors and transient errors.
+            if stream:
+                return iter([AUTH_ERROR_RESPONSE])
+            return AUTH_ERROR_RESPONSE
+
         except ValueError:
-            # Configuration errors or unsupported inputs.
+            # Configuration errors or unsupported inputs (e.g. missing API key).
+            # Fall back per existing project design: missing/unconfigured key
+            # allows fallback to the secondary provider.
             continue
 
         except Exception:
@@ -169,6 +178,11 @@ def _stream_with_fallback(
                     # Provider completed successfully.
                     return
 
+            except StreamInterruptedError:
+                # Interruption after partial content must reach the UI so the
+                # partial answer is not saved or treated as complete.
+                raise
+
             except Exception:
                 if emitted_by_candidate:
                     # Never append another provider's response
@@ -198,6 +212,11 @@ def _stream_with_fallback(
 
             emitted_any = True
             yield chunk
+
+    except StreamInterruptedError:
+        # Propagate interruption so the UI can label partial content and skip
+        # saving/post-processing it as a completed response.
+        raise
 
     except Exception:
         if emitted_any:
