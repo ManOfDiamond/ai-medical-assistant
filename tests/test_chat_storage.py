@@ -67,7 +67,9 @@ class TestLoadSessions:
         assert warning is None
         assert data["active_id"] == "a"
         assert data["sessions"]["a"]["title"] == "Untitled chat"
-        assert data["sessions"]["a"]["messages"] == session["messages"]
+        assert data["sessions"]["a"]["messages"] == [
+            {"role": "user", "content": "I have a headache", "red_flags": []}
+        ]
         assert chat_file.exists()
 
     def test_wrong_typed_title_gets_default(self, chat_file):
@@ -130,11 +132,20 @@ class TestLoadSessions:
 
         data, warning = storage.load_sessions()
 
-        assert set(data["sessions"]) == {"valid1", "valid2", "repaired"}
-        assert data["sessions"]["valid1"] == sessions["valid1"]
+        # Sessions whose messages were all unreadable are kept, as empty chats.
+        assert set(data["sessions"]) == {
+            "valid1", "valid2", "repaired", "bad_message", "message_not_dict"
+        }
+        assert data["sessions"]["valid1"]["messages"] == [
+            {"role": "user", "content": "I have a headache", "red_flags": []}
+        ]
         assert data["sessions"]["repaired"]["title"] == "Untitled chat"
+        assert data["sessions"]["bad_message"]["messages"] == []
+        assert data["sessions"]["message_not_dict"]["messages"] == []
         assert data["active_id"] == "valid2"
-        assert "5 saved chats" in warning
+        assert warning == (
+            "3 saved chats and 2 messages could not be read and were skipped (a backup was kept)."
+        )
         assert chat_file.with_name("chat_sessions.json.bak").exists()
 
     def test_skipped_sessions_are_backed_up_before_next_save(self, chat_file):
@@ -167,6 +178,159 @@ class TestLoadSessions:
 
         assert warning is None
         assert not chat_file.with_name("chat_sessions.json.bak").exists()
+
+    # ---- message-level normalisation ----
+
+    def _load_messages(self, chat_file, messages):
+        session = {**self._valid_session(), "messages": messages}
+        self._write_sessions(chat_file, {"a": session}, active_id="a")
+        data, warning = storage.load_sessions()
+        return data, warning
+
+    def test_valid_message_gets_empty_red_flags_without_backup(self, chat_file):
+        data, warning = self._load_messages(
+            chat_file, [{"role": "assistant", "content": "Rest and hydrate."}]
+        )
+
+        assert data["sessions"]["a"]["messages"] == [
+            {"role": "assistant", "content": "Rest and hydrate.", "red_flags": []}
+        ]
+        assert warning is None
+        assert not chat_file.with_name("chat_sessions.json.bak").exists()
+
+    def test_non_string_content_is_dropped(self, chat_file):
+        data, warning = self._load_messages(
+            chat_file,
+            [
+                {"role": "user", "content": 42},
+                {"role": "user", "content": {"text": "hi"}},
+                {"role": "user", "content": None},
+            ],
+        )
+
+        assert data["sessions"]["a"]["messages"] == []
+        assert data["active_id"] == "a"  # the session itself is kept
+        assert warning == "3 messages could not be read and were skipped (a backup was kept)."
+        assert chat_file.with_name("chat_sessions.json.bak").exists()
+
+    def test_invalid_role_is_dropped(self, chat_file):
+        data, warning = self._load_messages(
+            chat_file,
+            [
+                {"role": "system", "content": "You are a doctor"},
+                {"role": "User", "content": "hi"},
+                {"role": ["user"], "content": "hi"},
+            ],
+        )
+
+        assert data["sessions"]["a"]["messages"] == []
+        assert "3 messages" in warning
+        assert chat_file.with_name("chat_sessions.json.bak").exists()
+
+    def test_message_that_is_not_a_dict_is_dropped(self, chat_file):
+        data, warning = self._load_messages(
+            chat_file, ["hello", 7, None, ["user", "hi"], {"role": "user", "content": "kept"}]
+        )
+
+        assert data["sessions"]["a"]["messages"] == [
+            {"role": "user", "content": "kept", "red_flags": []}
+        ]
+        assert warning == "4 messages could not be read and were skipped (a backup was kept)."
+
+    def test_red_flags_as_string_becomes_empty_list(self, chat_file):
+        data, warning = self._load_messages(
+            chat_file, [{"role": "user", "content": "chest pain", "red_flags": "chest pain"}]
+        )
+        original_text = chat_file.with_name("chat_sessions.json.bak").read_text(encoding="utf-8")
+
+        assert data["sessions"]["a"]["messages"] == [
+            {"role": "user", "content": "chest pain", "red_flags": []}
+        ]
+        # The unreadable flag value is not lost silently: warned and backed up.
+        assert warning == "1 emergency flag could not be read and was skipped (a backup was kept)."
+        assert '"red_flags": "chest pain"' in original_text
+
+    def test_red_flags_wrong_type_or_null(self, chat_file):
+        data, warning = self._load_messages(
+            chat_file,
+            [
+                {"role": "user", "content": "a", "red_flags": None},
+                {"role": "user", "content": "b", "red_flags": {"x": 1}},
+            ],
+        )
+
+        assert [m["red_flags"] for m in data["sessions"]["a"]["messages"]] == [[], []]
+        # None held nothing; the dict did.
+        assert warning == "1 emergency flag could not be read and was skipped (a backup was kept)."
+
+    def test_red_flags_list_keeps_only_strings(self, chat_file):
+        data, warning = self._load_messages(
+            chat_file,
+            [
+                {
+                    "role": "user",
+                    "content": "chest pain and fainting",
+                    "red_flags": ["chest pain", 3, None, {"flag": "x"}, ["nested"], "", "  ", "fainting"],
+                }
+            ],
+        )
+
+        assert data["sessions"]["a"]["messages"][0]["red_flags"] == ["chest pain", "fainting"]
+        assert warning == "6 emergency flags could not be read and were skipped (a backup was kept)."
+        # The repaired flags render the way chat_view does it.
+        assert ", ".join(data["sessions"]["a"]["messages"][0]["red_flags"]) == "chest pain, fainting"
+
+    def test_mixed_session_keeps_valid_messages_in_order(self, chat_file):
+        messages = [
+            {"role": "user", "content": "I have chest pain", "red_flags": ["chest pain"]},
+            {"role": "assistant", "content": 123},
+            "garbage",
+            {"role": "assistant", "content": "Call emergency services.", "timestamp": "2026-01-01"},
+            {"role": "bot", "content": "nope"},
+            {"role": "user", "content": "Thanks", "red_flags": "oops"},
+            {"content": "no role"},
+        ]
+        data, warning = self._load_messages(chat_file, messages)
+        original = chat_file.with_name("chat_sessions.json.bak").read_text(encoding="utf-8")
+
+        assert data["sessions"]["a"]["messages"] == [
+            {"role": "user", "content": "I have chest pain", "red_flags": ["chest pain"]},
+            # Fields the UI does not read are passed through untouched.
+            {
+                "role": "assistant",
+                "content": "Call emergency services.",
+                "timestamp": "2026-01-01",
+                "red_flags": [],
+            },
+            {"role": "user", "content": "Thanks", "red_flags": []},
+        ]
+        assert data["active_id"] == "a"
+        assert warning == (
+            "4 messages and 1 emergency flag could not be read and were skipped (a backup was kept)."
+        )
+        assert json.loads(original)["sessions"]["a"]["messages"] == messages
+
+        # The dropped messages survive the next save in the backup.
+        storage.save_sessions(data)
+        assert len(json.loads(chat_file.read_text(encoding="utf-8"))["sessions"]["a"]["messages"]) == 3
+        assert chat_file.with_name("chat_sessions.json.bak").read_text(encoding="utf-8") == original
+
+    def test_skipped_sessions_and_messages_share_one_warning(self, chat_file):
+        self._write_sessions(
+            chat_file,
+            {
+                "good": self._valid_session(),
+                "bad": 42,
+                "partly_bad": {**self._valid_session(), "messages": [{"role": "user", "content": 1}]},
+            },
+        )
+
+        data, warning = storage.load_sessions()
+
+        assert set(data["sessions"]) == {"good", "partly_bad"}
+        assert warning == (
+            "1 saved chat and 1 message could not be read and were skipped (a backup was kept)."
+        )
 
     def test_save_leaves_no_temp_file(self, chat_file):
         data, _ = storage.load_sessions()

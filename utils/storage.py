@@ -44,20 +44,57 @@ def _is_valid_sessions(data):
     return isinstance(data, dict) and isinstance(data.get("sessions"), dict)
 
 
-def _is_valid_message(message):
-    return isinstance(message, dict) and "role" in message and "content" in message
+VALID_ROLES = ("user", "assistant")
+
+
+def _normalise_message(message):
+    """Return ``(message, flags_dropped)``: a copy of ``message`` with every
+    field the UI reads set to a usable value (``None`` if the message cannot
+    be salvaged), and how many red-flag values were thrown away.
+
+    The UI reads ``role`` (passed to ``st.chat_message``), ``content``
+    (``st.markdown`` and the LLM providers, which reject non-strings) and
+    ``red_flags`` (``", ".join(...)``, so every item must be a string)."""
+    if not isinstance(message, dict):
+        return None, 0
+    if message.get("role") not in VALID_ROLES or not isinstance(message.get("content"), str):
+        return None, 0
+
+    message = dict(message)
+    red_flags = message.get("red_flags")
+    if isinstance(red_flags, list):
+        kept = [flag for flag in red_flags if isinstance(flag, str) and flag.strip()]
+        flags_dropped = len(red_flags) - len(kept)
+    else:
+        kept = []
+        # A missing/None/empty value loses nothing; anything else did hold data.
+        flags_dropped = 1 if red_flags else 0
+    message["red_flags"] = kept
+    return message, flags_dropped
 
 
 def _normalise_session(session):
-    """Return a copy of ``session`` with every field the UI reads set to a
-    usable value, or ``None`` if the session cannot be salvaged."""
+    """Return ``(session, messages_dropped, flags_dropped)``. ``session`` is a
+    copy with every field the UI reads set to a usable value, or ``None`` if
+    the session cannot be salvaged. Unusable messages are dropped; a session
+    left with no messages is kept as an empty chat."""
     if not isinstance(session, dict):
-        return None
+        return None, 0, 0
     messages = session.get("messages")
-    if not isinstance(messages, list) or not all(_is_valid_message(m) for m in messages):
-        return None
+    if not isinstance(messages, list):
+        return None, 0, 0
+
+    kept_messages = []
+    flags_dropped = 0
+    for message in messages:
+        normalised, lost_flags = _normalise_message(message)
+        if normalised is not None:
+            kept_messages.append(normalised)
+            flags_dropped += lost_flags
+    messages_dropped = len(messages) - len(kept_messages)
 
     session = dict(session)
+    session["messages"] = kept_messages
     title = session.get("title")
     if not isinstance(title, str) or not title.strip():
         session["title"] = UNTITLED_TITLE
@@ -70,19 +107,41 @@ def _normalise_session(session):
         updated_at = created_at
     session["created_at"] = created_at
     session["updated_at"] = updated_at
-    return session
+    return session, messages_dropped, flags_dropped
 
 
 def _normalise_sessions(data):
-    """Normalise every session in place. Returns how many were dropped."""
+    """Normalise every session in place. Returns how many sessions, messages
+    (in kept sessions) and red-flag values were dropped."""
     sessions = {}
+    messages_dropped = flags_dropped = 0
     for session_id, session in data["sessions"].items():
-        normalised = _normalise_session(session)
+        normalised, lost_messages, lost_flags = _normalise_session(session)
         if normalised is not None:
             sessions[session_id] = normalised
-    dropped = len(data["sessions"]) - len(sessions)
+            messages_dropped += lost_messages
+            flags_dropped += lost_flags
+    sessions_dropped = len(data["sessions"]) - len(sessions)
     data["sessions"] = sessions
-    return dropped
+    return sessions_dropped, messages_dropped, flags_dropped
+
+
+def _plural(count, singular, plural):
+    return f"{count} {singular if count == 1 else plural}"
+
+
+def _skipped_summary(sessions_dropped, messages_dropped, flags_dropped):
+    """E.g. "2 saved chats and 1 message could not be read and were skipped"."""
+    parts = []
+    if sessions_dropped:
+        parts.append(_plural(sessions_dropped, "saved chat", "saved chats"))
+    if messages_dropped:
+        parts.append(_plural(messages_dropped, "message", "messages"))
+    if flags_dropped:
+        parts.append(_plural(flags_dropped, "emergency flag", "emergency flags"))
+    items = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+    single = len(parts) == 1 and (sessions_dropped + messages_dropped + flags_dropped) == 1
+    return f"{items} could not be read and {'was' if single else 'were'} skipped"
 
 
 def load_sessions():
@@ -91,10 +150,11 @@ def load_sessions():
     Returns ``(data, warning)``. A missing file gives an empty state and no
     warning. A corrupted or unreadable file is moved to ``<file>.bak`` and an
     empty state is returned with a warning message, so the app never crashes.
-    Individual sessions with missing or wrong-typed fields are repaired with
-    defaults; sessions that cannot be repaired are skipped (with a warning)
-    while the valid ones are kept, and the original file is copied to
-    ``<file>.bak`` so the skipped sessions survive the next save.
+    Individual sessions and messages with missing or wrong-typed fields are
+    repaired with defaults; sessions, messages and red-flag values that cannot
+    be repaired are skipped (with a warning) while the valid ones are kept, and
+    the original file is copied to ``<file>.bak`` so the skipped data survives
+    the next save. A session whose messages were all skipped is kept, empty.
     """
     if not os.path.exists(CHAT_FILE):
         return _empty_sessions(), None
@@ -115,15 +175,15 @@ def load_sessions():
     if data.get("active_id") not in data["sessions"]:
         data["active_id"] = None
     warning = None
-    if dropped:
-        # Keep the original file so the skipped sessions are not lost when the
-        # next save overwrites it. Copy (not move): the valid sessions stay put.
-        noun = "chat" if dropped == 1 else "chats"
+    if any(dropped):
+        # Keep the original file so the skipped data is not lost when the next
+        # save overwrites it. Copy (not move): the valid sessions stay put.
+        summary = _skipped_summary(*dropped)
         try:
             shutil.copy2(CHAT_FILE, CHAT_FILE + ".bak")
-            warning = f"{dropped} saved {noun} could not be read and were skipped (a backup was kept)."
+            warning = f"{summary} (a backup was kept)."
         except OSError:
-            warning = f"{dropped} saved {noun} could not be read and were skipped."
+            warning = f"{summary}."
     return data, warning
 
 
