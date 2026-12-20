@@ -1,6 +1,7 @@
 import streamlit as st
 from PIL import Image
-from controllers.pdf_controller import init_pdf_state, reset_pdf_state, extract_pdf_text, explain_report, ask_pdf_followup
+from controllers.pdf_controller import init_pdf_state, reset_pdf_state, store_report_context, extract_pdf_text, explain_report, ask_pdf_followup
+from utils.pdf_validation import MAX_REPORT_CHARS, PdfValidationError
 from llm.gemini_llm import StreamError, StreamInterruptedError, ERROR_RESPONSE, AUTH_ERROR_RESPONSE
 
 STREAM_ERROR_MESSAGE = (
@@ -55,7 +56,20 @@ def render_pdf_view():
     uploaded_file = st.file_uploader("Upload PDF report", type="pdf")
 
     if uploaded_file:
-        report_text = extract_pdf_text(uploaded_file)
+        try:
+            report = extract_pdf_text(uploaded_file)
+        except PdfValidationError as e:
+            st.error(f"❌ {e}")
+            reset_pdf_state()
+            return
+        store_report_context(report)
+        if report.was_truncated:
+            st.warning(
+                f"⚠️ This report is long ({report.original_char_count:,} characters). "
+                f"Only the first {MAX_REPORT_CHARS:,} characters will be analyzed, "
+                "so details later in the report may be missed."
+            )
+        report_text = report.text
 
         if not st.session_state.report_messages:
             if st.button("Explain Report"):

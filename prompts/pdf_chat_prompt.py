@@ -12,9 +12,17 @@ Constraints:
 """
 
 
-def build_pdf_chat_prompt(report_context: str = "") -> str:
+TRUNCATED_REPORT_NOTE = (
+    "Note: the report below was truncated because it was too long. "
+    "Only its first part is included. If the answer may be in the missing part, "
+    "say that it is not in the analyzed portion instead of guessing."
+)
+
+
+def build_pdf_chat_prompt(report_context: str = "", was_truncated: bool = False) -> str:
     """Build the PDF follow-up Q&A prompt, optionally including report context."""
     base = PDF_CHAT_PROMPT.strip()
     if report_context and report_context.strip():
-        return f"{base}\n\nReport Context:\n{report_context.strip()}"
+        note = f"\n\n{TRUNCATED_REPORT_NOTE}" if was_truncated else ""
+        return f"{base}{note}\n\nReport Context:\n{report_context.strip()}"
     return base
