@@ -1,6 +1,6 @@
 import streamlit as st
 from PIL import Image
-from controllers.pdf_controller import init_pdf_state, reset_pdf_state, extract_pdf_text, explain_report, ask_pdf_followup
+from controllers.pdf_controller import init_pdf_state, reset_pdf_state, store_report_context, extract_pdf_text, explain_report, ask_pdf_followup
 from utils.pdf_validation import MAX_REPORT_CHARS, PdfValidationError
 from llm.gemini_llm import StreamError, StreamInterruptedError, ERROR_RESPONSE, AUTH_ERROR_RESPONSE
 
@@ -62,6 +62,7 @@ def render_pdf_view():
             st.error(f"❌ {e}")
             reset_pdf_state()
             return
+        store_report_context(report)
         if report.was_truncated:
             st.warning(
                 f"⚠️ This report is long ({report.original_char_count:,} characters). "
