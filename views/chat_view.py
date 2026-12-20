@@ -1,6 +1,7 @@
 import streamlit as st
 from PIL import Image
-from controllers.chat_controller import handle_retry, handle_user_message, handle_stream_complete
+from controllers.chat_controller import handle_retry, handle_user_message, handle_stream_complete, get_active_chat
+from utils.storage import export_markdown, export_json
 from llm.gemini_llm import StreamError, StreamInterruptedError, ERROR_RESPONSE, AUTH_ERROR_RESPONSE
 
 STREAM_ERROR_MESSAGE = (
@@ -46,6 +47,28 @@ def _render_streaming_answer(response) -> str:
     return full_text or ""
 
 
+def _render_download_summary():
+    """Offer the active conversation as Markdown or JSON."""
+    _, session = get_active_chat()
+    file_stem = f"chat-summary-{session['created_at'][:10]}"
+    st.markdown("**📥 Download Summary**")
+    md_col, json_col, _ = st.columns([0.3, 0.3, 0.4])
+    with md_col:
+        st.download_button(
+            "Markdown (.md)",
+            data=export_markdown(session),
+            file_name=f"{file_stem}.md",
+            mime="text/markdown",
+        )
+    with json_col:
+        st.download_button(
+            "JSON (.json)",
+            data=export_json(session),
+            file_name=f"{file_stem}.json",
+            mime="application/json",
+        )
+
+
 def render_chat_view():
     """Render Medical Consultant Chat interface."""
     st.subheader("🧠 Medical Consultant Chat")
@@ -54,6 +77,10 @@ def render_chat_view():
     st.warning(
         "⚠️ **Disclaimer:** This app is for educational purposes only and does not replace professional medical advice. In case of emergency, call your local emergency number immediately."
     )
+
+    storage_warning = st.session_state.pop("chat_storage_warning", None)
+    if storage_warning:
+        st.warning(storage_warning)
 
     # Show chat history
     for msg in st.session_state.messages:
@@ -67,6 +94,9 @@ def render_chat_view():
                     f"🚨 **EMERGENCY:** Detected: {red_flags_str}. "
                     "Call your local emergency services now; don't wait for this chat."
                 )
+
+    if st.session_state.messages:
+        _render_download_summary()
 
     col1, col2, _ = st.columns([0.25, 0.1, 0.7])
 

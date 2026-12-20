@@ -4,3 +4,6 @@ __pycache__/
 .vscode/
 .streamlit/
 health_data.json
+chat_sessions.json
+chat_sessions.json.bak
+chat_sessions.json.tmp
