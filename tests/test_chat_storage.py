@@ -42,6 +42,132 @@ class TestLoadSessions:
         assert warning
         assert chat_file.with_name("chat_sessions.json.bak").exists()
 
+    @staticmethod
+    def _write_sessions(chat_file, sessions, active_id=None):
+        chat_file.write_text(
+            json.dumps({"active_id": active_id, "sessions": sessions}), encoding="utf-8"
+        )
+
+    @staticmethod
+    def _valid_session(title="Headache"):
+        return {
+            "title": title,
+            "created_at": "2026-01-01T10:00:00",
+            "updated_at": "2026-01-02T10:00:00",
+            "messages": [{"role": "user", "content": "I have a headache"}],
+        }
+
+    def test_session_missing_title_gets_default(self, chat_file):
+        session = self._valid_session()
+        del session["title"]
+        self._write_sessions(chat_file, {"a": session}, active_id="a")
+
+        data, warning = storage.load_sessions()
+
+        assert warning is None
+        assert data["active_id"] == "a"
+        assert data["sessions"]["a"]["title"] == "Untitled chat"
+        assert data["sessions"]["a"]["messages"] == session["messages"]
+        assert chat_file.exists()
+
+    def test_wrong_typed_title_gets_default(self, chat_file):
+        session = self._valid_session()
+        session["title"] = 123
+        self._write_sessions(chat_file, {"a": session})
+
+        data, _ = storage.load_sessions()
+
+        assert data["sessions"]["a"]["title"] == "Untitled chat"
+
+    def test_session_missing_updated_at_uses_created_at(self, chat_file):
+        session = self._valid_session()
+        del session["updated_at"]
+        self._write_sessions(chat_file, {"a": session})
+
+        data, warning = storage.load_sessions()
+
+        assert warning is None
+        assert data["sessions"]["a"]["updated_at"] == "2026-01-01T10:00:00"
+
+    def test_session_missing_both_timestamps_uses_now(self, chat_file):
+        session = self._valid_session()
+        del session["updated_at"]
+        del session["created_at"]
+        self._write_sessions(chat_file, {"a": session})
+
+        data, _ = storage.load_sessions()
+
+        loaded = data["sessions"]["a"]
+        assert isinstance(loaded["created_at"], str) and loaded["created_at"]
+        assert loaded["updated_at"] == loaded["created_at"]
+
+    def test_non_dict_session_entry_is_skipped(self, chat_file):
+        self._write_sessions(
+            chat_file, {"good": self._valid_session(), "bad": "not a session"}, active_id="bad"
+        )
+
+        data, warning = storage.load_sessions()
+
+        assert list(data["sessions"]) == ["good"]
+        assert data["active_id"] is None
+        assert warning
+        assert chat_file.with_name("chat_sessions.json.bak").exists()
+
+    def test_mix_of_valid_and_invalid_sessions_keeps_valid_ones(self, chat_file):
+        no_title = self._valid_session()
+        del no_title["title"]
+        sessions = {
+            "valid1": self._valid_session("First"),
+            "valid2": self._valid_session("Second"),
+            "repaired": no_title,
+            "not_dict": ["a", "list"],
+            "no_messages": {"title": "x", "created_at": "2026-01-01", "updated_at": "2026-01-01"},
+            "messages_not_list": {**self._valid_session(), "messages": "hello"},
+            "bad_message": {**self._valid_session(), "messages": [{"role": "user"}]},
+            "message_not_dict": {**self._valid_session(), "messages": ["hi"]},
+        }
+        self._write_sessions(chat_file, sessions, active_id="valid2")
+
+        data, warning = storage.load_sessions()
+
+        assert set(data["sessions"]) == {"valid1", "valid2", "repaired"}
+        assert data["sessions"]["valid1"] == sessions["valid1"]
+        assert data["sessions"]["repaired"]["title"] == "Untitled chat"
+        assert data["active_id"] == "valid2"
+        assert "5 saved chats" in warning
+        assert chat_file.with_name("chat_sessions.json.bak").exists()
+
+    def test_skipped_sessions_are_backed_up_before_next_save(self, chat_file):
+        self._write_sessions(
+            chat_file, {"good": self._valid_session(), "bad1": 42, "bad2": {"messages": "x"}}
+        )
+        original = chat_file.read_text(encoding="utf-8")
+
+        data, warning = storage.load_sessions()
+
+        assert warning == "2 saved chats could not be read and were skipped (a backup was kept)."
+        backup = chat_file.with_name("chat_sessions.json.bak")
+        assert backup.read_text(encoding="utf-8") == original
+        # The original file stays in place with its valid session.
+        assert chat_file.exists()
+
+        storage.save_sessions(data)
+
+        # Saving rewrites the main file without the skipped sessions, but the
+        # backup still holds them.
+        assert set(json.loads(chat_file.read_text(encoding="utf-8"))["sessions"]) == {"good"}
+        assert backup.read_text(encoding="utf-8") == original
+
+    def test_repaired_sessions_alone_make_no_backup(self, chat_file):
+        session = self._valid_session()
+        del session["title"]
+        self._write_sessions(chat_file, {"a": session})
+
+        _, warning = storage.load_sessions()
+
+        assert warning is None
+        assert not chat_file.with_name("chat_sessions.json.bak").exists()
+
     def test_save_leaves_no_temp_file(self, chat_file):
         data, _ = storage.load_sessions()
         storage.create_session(data)

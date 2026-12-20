@@ -1,5 +1,6 @@
 import os
 import json
+import shutil
 import uuid
 from datetime import datetime
 
@@ -35,13 +36,53 @@ def _now():
     return datetime.now().isoformat(timespec="seconds")
 
 
+UNTITLED_TITLE = "Untitled chat"
+
+
 def _is_valid_sessions(data):
-    if not isinstance(data, dict) or not isinstance(data.get("sessions"), dict):
-        return False
-    for session in data["sessions"].values():
-        if not isinstance(session, dict) or not isinstance(session.get("messages"), list):
-            return False
-    return True
+    """Top-level shape check only; individual sessions are normalised separately."""
+    return isinstance(data, dict) and isinstance(data.get("sessions"), dict)
+
+
+def _is_valid_message(message):
+    return isinstance(message, dict) and "role" in message and "content" in message
+
+
+def _normalise_session(session):
+    """Return a copy of ``session`` with every field the UI reads set to a
+    usable value, or ``None`` if the session cannot be salvaged."""
+    if not isinstance(session, dict):
+        return None
+    messages = session.get("messages")
+    if not isinstance(messages, list) or not all(_is_valid_message(m) for m in messages):
+        return None
+
+    session = dict(session)
+    title = session.get("title")
+    if not isinstance(title, str) or not title.strip():
+        session["title"] = UNTITLED_TITLE
+
+    created_at = session.get("created_at")
+    updated_at = session.get("updated_at")
+    if not isinstance(created_at, str) or not created_at:
+        created_at = updated_at if isinstance(updated_at, str) and updated_at else _now()
+    if not isinstance(updated_at, str) or not updated_at:
+        updated_at = created_at
+    session["created_at"] = created_at
+    session["updated_at"] = updated_at
+    return session
+
+
+def _normalise_sessions(data):
+    """Normalise every session in place. Returns how many were dropped."""
+    sessions = {}
+    for session_id, session in data["sessions"].items():
+        normalised = _normalise_session(session)
+        if normalised is not None:
+            sessions[session_id] = normalised
+    dropped = len(data["sessions"]) - len(sessions)
+    data["sessions"] = sessions
+    return dropped
 
 
 def load_sessions():
@@ -50,6 +91,10 @@ def load_sessions():
     Returns ``(data, warning)``. A missing file gives an empty state and no
     warning. A corrupted or unreadable file is moved to ``<file>.bak`` and an
     empty state is returned with a warning message, so the app never crashes.
+    Individual sessions with missing or wrong-typed fields are repaired with
+    defaults; sessions that cannot be repaired are skipped (with a warning)
+    while the valid ones are kept, and the original file is copied to
+    ``<file>.bak`` so the skipped sessions survive the next save.
     """
     if not os.path.exists(CHAT_FILE):
         return _empty_sessions(), None
@@ -66,9 +111,20 @@ def load_sessions():
         except OSError:
             warning = "Saved chats could not be read. Starting fresh."
         return _empty_sessions(), warning
+    dropped = _normalise_sessions(data)
     if data.get("active_id") not in data["sessions"]:
         data["active_id"] = None
-    return data, None
+    warning = None
+    if dropped:
+        # Keep the original file so the skipped sessions are not lost when the
+        # next save overwrites it. Copy (not move): the valid sessions stay put.
+        noun = "chat" if dropped == 1 else "chats"
+        try:
+            shutil.copy2(CHAT_FILE, CHAT_FILE + ".bak")
+            warning = f"{dropped} saved {noun} could not be read and were skipped (a backup was kept)."
+        except OSError:
+            warning = f"{dropped} saved {noun} could not be read and were skipped."
+    return data, warning
 
 
 def save_sessions(data):
