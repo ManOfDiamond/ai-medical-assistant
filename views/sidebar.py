@@ -16,6 +16,7 @@ def render_sidebar():
 
     if st.sidebar.button("➕ New Chat", use_container_width=True):
         st.session_state.messages = []
+        st.session_state.symptom_intake = {}
         st.rerun()
 
     st.sidebar.markdown("---")

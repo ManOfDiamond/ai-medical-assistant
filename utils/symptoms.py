@@ -8,6 +8,33 @@ EMERGENCY_DISCLAIMER = (
 )
 
 
+SYMPTOM_INTAKE_FIELDS = (
+    ("primary_symptom", "Primary symptom"),
+    ("duration", "Duration"),
+    ("severity", "Severity (1-5)"),
+    ("age_group", "Age group"),
+    ("medical_conditions", "Existing medical conditions"),
+    ("additional_context", "Additional context"),
+)
+
+
+def format_symptom_intake(intake) -> str:
+    """Format non-empty structured symptom intake fields for LLM context."""
+    if not isinstance(intake, dict):
+        return ""
+
+    lines = []
+    for field_name, label in SYMPTOM_INTAKE_FIELDS:
+        value = intake.get(field_name)
+        if value is None:
+            continue
+        value = str(value).strip()
+        if value:
+            lines.append(f"{label}: {value}")
+
+    return "\n".join(lines)
+
+
 def extract_symptoms(text):
     keywords = [
         "fever", "cough", "pain", "headache", "fatigue",

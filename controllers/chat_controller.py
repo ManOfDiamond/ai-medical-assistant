@@ -2,7 +2,7 @@ import re
 import streamlit as st
 from utils.symptoms import red_flag, extract_symptoms
 from utils.storage import save_data
-from prompts.system_prompt import SYSTEM_PROMPT
+from prompts.system_prompt import build_system_prompt
 from llm.router import get_llm_response
 
 
@@ -25,7 +25,7 @@ def handle_retry(image_data=None):
         st.session_state.messages.pop()
 
     answer = get_llm_response(
-        SYSTEM_PROMPT,
+        build_system_prompt(symptom_intake=st.session_state.get("symptom_intake")),
         _get_llm_messages(st.session_state.messages),
         image_data
     )
@@ -35,15 +35,18 @@ def handle_retry(image_data=None):
     return answer
 
 
-def handle_user_message(prompt, image_data=None):
+def handle_user_message(prompt, image_data=None, symptom_intake=None):
     """Process user message, fetch LLM response, extract symptoms, update trend and save data."""
+    if symptom_intake is None:
+        symptom_intake = st.session_state.get("symptom_intake")
+
     # Append user message to session state with red_flags field
     user_message = {"role": "user", "content": prompt, "red_flags": red_flag(prompt)}
     st.session_state.messages.append(user_message)
 
     # Pass cleaned messages (role + content only) to LLM
     answer = get_llm_response(
-        SYSTEM_PROMPT,
+        build_system_prompt(symptom_intake=symptom_intake),
         _get_llm_messages(st.session_state.messages),
         image_data
     )
