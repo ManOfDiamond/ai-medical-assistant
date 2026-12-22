@@ -1,8 +1,8 @@
-streamlit
-openai
-python-dotenv
-pypdf
-matplotlib
-google-genai
-Pillow
-pytest
+streamlit==1.68.0
+openai==3.74.1
+python-dotenv==1.2.4
+pypdf==7.4.2
+matplotlib==3.11.2
+google-genai==3.12.0
+Pillow==13.0.0
+pytest==9.2.0

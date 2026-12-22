@@ -26,7 +26,7 @@ An AI-powered medical chatbot built with **Streamlit**, **OpenAI**, and **Gemini
 
 ## 🛠️ Tech Stack
 
-- Python
+- Python 3.14 (tested with 3.14.7)
 - Streamlit
 - OpenAI API
 - Google Gemini API (via the [`google-genai`](https://pypi.org/project/google-genai/) SDK)
