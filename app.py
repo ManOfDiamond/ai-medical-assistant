@@ -15,10 +15,7 @@ llm_provider = os.getenv("LLM_PROVIDER", "gemini")
 
 # Validate that at least one provider's API key is available
 # Check both environment variables and Streamlit secrets safely
-try:
-    has_gemini_key = bool(os.getenv("GEMINI_API_KEY")) or bool(st.secrets.get("GEMINI_API_KEY", ""))
-except Exception:
-    has_gemini_key = bool(os.getenv("GEMINI_API_KEY"))
+has_gemini_key = bool(os.getenv("GEMINI_API_KEY"))
 try:
     has_openai_key = bool(os.getenv("OPENAI_API_KEY")) or bool(st.secrets.get("OPENAI_API_KEY", ""))
 except Exception:
