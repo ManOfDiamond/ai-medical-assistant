@@ -70,7 +70,7 @@ Streamlit will print a local URL to open in your browser.
   - `pdf_controller.py` — PDF text extraction, report explanation, and follow-up processing.
 - `llm/`, `router.py` (provider routing, currently Gemini-only), `gemini_llm.py` (the actual API call).
 - `prompts/`, `system_prompt.py`, `pdf_prompt.py`, `pdf_chat_prompt.py`.
-- `utils/`, `env_manager.py` (API key handling), `storage.py` (local persistence, currently only the dashboard's severity-trend data, not chat history), `symptoms.py` (keyword extraction).
+- `utils/`, `storage.py` (local persistence, currently only the dashboard's severity-trend data, not chat history), `symptoms.py` (keyword extraction).
 
 ## Making changes
 

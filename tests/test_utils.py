@@ -1,35 +1,8 @@
-"""Unit tests for utils/env_manager.py, utils/storage.py, and utils/symptoms.py."""
+"""Unit tests for utils/storage.py, and utils/symptoms.py."""
 
-import os
 
-from utils import env_manager, storage
+from utils import storage
 from utils.symptoms import extract_symptoms, red_flag
-
-
-class TestEnvManager:
-    def test_save_key_creates_env_and_sets_environ(self, tmp_path, monkeypatch):
-        monkeypatch.chdir(tmp_path)
-        monkeypatch.delenv("TEST_API_KEY", raising=False)
-
-        env_manager.save_key("TEST_API_KEY", "secret-123")
-
-        assert os.environ["TEST_API_KEY"] == "secret-123"
-        env_content = (tmp_path / ".env").read_text(encoding="utf-8")
-        assert "TEST_API_KEY=secret-123" in env_content
-
-    def test_save_key_updates_existing_and_preserves_others(self, tmp_path, monkeypatch):
-        monkeypatch.chdir(tmp_path)
-        monkeypatch.delenv("KEY_A", raising=False)
-        monkeypatch.delenv("KEY_B", raising=False)
-        (tmp_path / ".env").write_text("KEY_A=old\nKEY_B=keep\n", encoding="utf-8")
-
-        env_manager.save_key("KEY_A", "new")
-
-        lines = (tmp_path / ".env").read_text(encoding="utf-8").splitlines()
-        assert "KEY_A=new" in lines
-        assert "KEY_B=keep" in lines
-        assert sum(1 for line in lines if line.startswith("KEY_A=")) == 1
-        assert os.environ["KEY_A"] == "new"
 
 
 class TestStorage:
