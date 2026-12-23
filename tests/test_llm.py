@@ -82,12 +82,8 @@ def _jpeg_image():
 
 @pytest.fixture
 def mock_gemini(monkeypatch):
-    """Patch st.secrets and genai.Client."""
-    monkeypatch.setattr(
-        gemini_llm.st,
-        "secrets",
-        {"GEMINI_API_KEY": "fake-secret-key"},
-    )
+    """Set a fake GEMINI_API_KEY and patch genai.Client."""
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-secret-key")
     mock_client, configured_keys = _patch_genai_client(monkeypatch)
 
     return SimpleNamespace(
@@ -214,7 +210,6 @@ class TestGeminiAndRouterSuccess:
         assert reply == gemini_llm.EMPTY_RESPONSE
 
     def test_env_fallback_when_secrets_missing(self, monkeypatch):
-        monkeypatch.setattr(gemini_llm.st, "secrets", {})
         monkeypatch.setenv("GEMINI_API_KEY", "env-fallback-key")
 
         mock_client, configured_keys = _patch_genai_client(monkeypatch)
@@ -660,7 +655,6 @@ class TestGeminiStreamingAndRetry:
         assert mock_gemini.models.generate_content_stream.call_count == 1
 
     def test_missing_api_key_raises_value_error_eagerly(self, monkeypatch):
-        monkeypatch.setattr(gemini_llm.st, "secrets", {})
         monkeypatch.delenv("GEMINI_API_KEY", raising=False)
 
         with pytest.raises(ValueError, match="GEMINI_API_KEY is missing"):
@@ -898,7 +892,6 @@ class TestMalformedInputAndErrors:
         assert reply == gemini_llm.ERROR_RESPONSE
 
     def test_missing_api_key_returns_error_string(self, monkeypatch):
-        monkeypatch.setattr(gemini_llm.st, "secrets", {})
         monkeypatch.delenv("GEMINI_API_KEY", raising=False)
 
         reply = gemini_llm.gemini_response(

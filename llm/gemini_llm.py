@@ -8,7 +8,6 @@ import io
 import os
 import time
 
-import streamlit as st
 from google import genai
 from google.genai import types
 
@@ -50,13 +49,7 @@ class AuthError(StreamError, ValueError):
 
 
 def _get_api_key() -> str:
-    """Resolve GEMINI_API_KEY from Streamlit secrets or environment variables."""
-    try:
-        key = st.secrets["GEMINI_API_KEY"]
-        if key:
-            return key
-    except Exception:
-        pass
+    """Resolve GEMINI_API_KEY from environment variables."""
 
     key = os.getenv("GEMINI_API_KEY")
     if key:
