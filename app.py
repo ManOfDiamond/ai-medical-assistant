@@ -14,7 +14,8 @@ load_dotenv()
 llm_provider = os.getenv("LLM_PROVIDER", "gemini")
 
 # Validate that at least one provider's API key is available
-# Check both environment variables and Streamlit secrets safely
+# Gemini: GEMINI_API_KEY from .env / environment only
+# OpenAI: OPENAI_API_KEY from env or Streamlit secrets
 has_gemini_key = bool(os.getenv("GEMINI_API_KEY"))
 try:
     has_openai_key = bool(os.getenv("OPENAI_API_KEY")) or bool(st.secrets.get("OPENAI_API_KEY", ""))
@@ -23,7 +24,7 @@ except Exception:
 
 if not (has_gemini_key or has_openai_key):
     st.error(
-        "❌ No LLM API key found. Set GEMINI_API_KEY or OPENAI_API_KEY in .env file or Streamlit secrets."
+        "❌ No LLM API key found. Set GEMINI_API_KEY or OPENAI_API_KEY in .env file."
     )
     st.stop()
 
