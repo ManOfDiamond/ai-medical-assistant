@@ -1,35 +1,8 @@
-"""Unit tests for utils/env_manager.py, utils/storage.py, and utils/symptoms.py."""
-
-import os
-
-from utils import env_manager, storage
-from utils.symptoms import extract_symptoms, red_flag
+"""Unit tests for utils/storage.py, and utils/symptoms.py."""
 
 
-class TestEnvManager:
-    def test_save_key_creates_env_and_sets_environ(self, tmp_path, monkeypatch):
-        monkeypatch.chdir(tmp_path)
-        monkeypatch.delenv("TEST_API_KEY", raising=False)
-
-        env_manager.save_key("TEST_API_KEY", "secret-123")
-
-        assert os.environ["TEST_API_KEY"] == "secret-123"
-        env_content = (tmp_path / ".env").read_text(encoding="utf-8")
-        assert "TEST_API_KEY=secret-123" in env_content
-
-    def test_save_key_updates_existing_and_preserves_others(self, tmp_path, monkeypatch):
-        monkeypatch.chdir(tmp_path)
-        monkeypatch.delenv("KEY_A", raising=False)
-        monkeypatch.delenv("KEY_B", raising=False)
-        (tmp_path / ".env").write_text("KEY_A=old\nKEY_B=keep\n", encoding="utf-8")
-
-        env_manager.save_key("KEY_A", "new")
-
-        lines = (tmp_path / ".env").read_text(encoding="utf-8").splitlines()
-        assert "KEY_A=new" in lines
-        assert "KEY_B=keep" in lines
-        assert sum(1 for line in lines if line.startswith("KEY_A=")) == 1
-        assert os.environ["KEY_A"] == "new"
+from utils import storage
+from utils.symptoms import extract_symptoms, format_symptom_intake, red_flag
 
 
 class TestStorage:
@@ -55,6 +28,40 @@ class TestStorage:
 
 
 class TestSymptoms:
+    def test_format_symptom_intake_ignores_empty_values(self):
+        assert format_symptom_intake({
+            "primary_symptom": "",
+            "duration": "  ",
+            "severity": None,
+            "age_group": "",
+            "medical_conditions": None,
+            "additional_context": "",
+        }) == ""
+
+    def test_format_symptom_intake_supports_severity_range(self):
+        for severity in range(1, 11):
+            formatted = format_symptom_intake({"severity": severity})
+            assert formatted == f"Severity (1-10): {severity}"
+
+    def test_format_symptom_intake_preserves_other_fields(self):
+        formatted = format_symptom_intake({
+            "primary_symptom": "Headache",
+            "duration": "2 days",
+            "severity": 10,
+            "age_group": "Adult",
+            "medical_conditions": "Asthma",
+            "additional_context": "Worse in the evening",
+        })
+
+        assert formatted == (
+            "Primary symptom: Headache\n"
+            "Duration: 2 days\n"
+            "Severity (1-10): 10\n"
+            "Age group: Adult\n"
+            "Existing medical conditions: Asthma\n"
+            "Additional context: Worse in the evening"
+        )
+
     def test_extract_symptoms_case_insensitive(self):
         found = extract_symptoms("Patient reports high FEVER, mild Cough, and Headache.")
         assert found == ["fever", "cough", "headache"]

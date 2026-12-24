@@ -11,7 +11,7 @@ EMERGENCY_DISCLAIMER = (
 SYMPTOM_INTAKE_FIELDS = (
     ("primary_symptom", "Primary symptom"),
     ("duration", "Duration"),
-    ("severity", "Severity (1-5)"),
+    ("severity", "Severity (1-10)"),
     ("age_group", "Age group"),
     ("medical_conditions", "Existing medical conditions"),
     ("additional_context", "Additional context"),

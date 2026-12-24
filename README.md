@@ -26,10 +26,10 @@ An AI-powered medical chatbot built with **Streamlit**, **OpenAI**, and **Gemini
 
 ## 🛠️ Tech Stack
 
-- Python
+- Python 3.14 (tested with 3.14.7)
 - Streamlit
 - OpenAI API
-- Google Gemini API
+- Google Gemini API (via the [`google-genai`](https://pypi.org/project/google-genai/) SDK)
 - Matplotlib
 - PyPDF
 - Pillow (Image Processing)
@@ -43,6 +43,10 @@ git clone https://github.com/LabhanshVashisht/ai-medical-assistant.git
 cd ai-medical-assistant
 pip install -r requirements.txt
 ```
+
+> **Upgrading an existing install?** The app now uses the `google-genai` SDK instead of the
+> deprecated `google-generativeai` package. After pulling, run `pip install -r requirements.txt`
+> again; you can then remove the old package with `pip uninstall google-generativeai`.
 
 ## 🔑 Setup
 

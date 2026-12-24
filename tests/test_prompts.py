@@ -21,6 +21,21 @@ class TestPromptTemplates:
         assert with_symptoms.startswith(SYSTEM_PROMPT.strip())
         assert "Detected symptoms: fever, cough" in with_symptoms
 
+    def test_build_system_prompt_includes_formatted_symptom_intake(self):
+        prompt = build_system_prompt(symptom_intake={
+            "primary_symptom": "Headache",
+            "duration": "2 days",
+            "severity": 7,
+        })
+
+        assert "Structured symptom intake:" in prompt
+        assert "Primary symptom: Headache" in prompt
+        assert "Duration: 2 days" in prompt
+        assert "Severity (1-10): 7" in prompt
+
+    def test_build_system_prompt_handles_empty_symptom_intake(self):
+        assert build_system_prompt(symptom_intake={}) == SYSTEM_PROMPT.strip()
+
     def test_build_pdf_prompt(self):
         assert build_pdf_prompt() == PDF_PROMPT.strip()
 
