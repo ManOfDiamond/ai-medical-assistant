@@ -12,7 +12,7 @@ from utils.storage import (
     append_message,
     replace_messages,
 )
-from prompts.system_prompt import SYSTEM_PROMPT
+from prompts.system_prompt import build_system_prompt
 from llm.router import get_llm_response
 
 
@@ -71,11 +71,15 @@ def new_chat():
     if session["messages"]:
         _save_chat(lambda data, _sid: create_session(data))
     _load_active_messages()
+    st.session_state.symptom_intake = {}
 
 
 def switch_chat(session_id):
+    active_id, _ = get_active_chat()
     _save_chat(lambda data, _sid: set_active_session(data, session_id))
     _load_active_messages()
+    if session_id != active_id:
+        st.session_state.symptom_intake = {}
 
 
 def rename_chat(session_id, title):
@@ -83,8 +87,11 @@ def rename_chat(session_id, title):
 
 
 def delete_chat(session_id):
+    active_id, _ = get_active_chat()
     _save_chat(lambda data, _sid: delete_session(data, session_id))
     _load_active_messages()
+    if session_id == active_id:
+        st.session_state.symptom_intake = {}
 
 
 def handle_retry(image_data=None, stream=False):
@@ -99,14 +106,14 @@ def handle_retry(image_data=None, stream=False):
         _save_chat(lambda data, sid: replace_messages(data, sid, st.session_state.messages))
 
     return get_llm_response(
-        SYSTEM_PROMPT,
+        build_system_prompt(symptom_intake=st.session_state.get("symptom_intake")),
         _get_llm_messages(st.session_state.messages),
         image_data,
         stream=stream,
     )
 
 
-def handle_user_message(prompt, image_data=None, stream=False):
+def handle_user_message(prompt, image_data=None, symptom_intake=None, stream=False):
     """Process user message, fetch LLM response, extract symptoms, update trend and save data.
 
     When ``stream`` is True, returns the generator produced by the LLM router
@@ -116,6 +123,16 @@ def handle_user_message(prompt, image_data=None, stream=False):
     saving happen only for the completed (non-stream) path so partial streamed
     content is never counted as finished.
     """
+    # Main previously exposed ``stream`` as the third positional argument,
+    # while the symptom-intake feature used that position for its dictionary.
+    # Accept the former form as well as the merged keyword-based calls.
+    if isinstance(symptom_intake, bool) and stream is False:
+        stream = symptom_intake
+        symptom_intake = None
+
+    if symptom_intake is None:
+        symptom_intake = st.session_state.get("symptom_intake")
+
     # Append user message to session state with red_flags field
     user_message = {"role": "user", "content": prompt, "red_flags": red_flag(prompt)}
     st.session_state.messages.append(user_message)
@@ -125,7 +142,7 @@ def handle_user_message(prompt, image_data=None, stream=False):
     # Do not append an assistant message or run symptom extraction here.
     if stream:
         return get_llm_response(
-            SYSTEM_PROMPT,
+            build_system_prompt(symptom_intake=symptom_intake),
             _get_llm_messages(st.session_state.messages),
             image_data,
             stream=True,
@@ -133,7 +150,7 @@ def handle_user_message(prompt, image_data=None, stream=False):
 
     # Non-streaming: preserve existing behavior exactly.
     answer = get_llm_response(
-        SYSTEM_PROMPT,
+        build_system_prompt(symptom_intake=symptom_intake),
         _get_llm_messages(st.session_state.messages),
         image_data,
     )

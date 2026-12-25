@@ -17,6 +17,9 @@ def init_app_state():
     if "severity_trend" not in st.session_state:
         st.session_state.severity_trend = load_data()
 
+    if "symptom_intake" not in st.session_state:
+        st.session_state.symptom_intake = {}
+
 
 def clear_all_data():
     """Permanently delete chat history, severity trend, and saved data files."""
@@ -28,3 +31,4 @@ def clear_all_data():
     get_active_session(st.session_state.chat_sessions)
     st.session_state.messages = []
     st.session_state.severity_trend = []
+    st.session_state.symptom_intake = {}

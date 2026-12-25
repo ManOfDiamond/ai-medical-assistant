@@ -2,7 +2,7 @@
 
 
 from utils import storage
-from utils.symptoms import extract_symptoms, red_flag
+from utils.symptoms import extract_symptoms, format_symptom_intake, red_flag
 
 
 class TestStorage:
@@ -28,6 +28,40 @@ class TestStorage:
 
 
 class TestSymptoms:
+    def test_format_symptom_intake_ignores_empty_values(self):
+        assert format_symptom_intake({
+            "primary_symptom": "",
+            "duration": "  ",
+            "severity": None,
+            "age_group": "",
+            "medical_conditions": None,
+            "additional_context": "",
+        }) == ""
+
+    def test_format_symptom_intake_supports_severity_range(self):
+        for severity in range(1, 11):
+            formatted = format_symptom_intake({"severity": severity})
+            assert formatted == f"Severity (1-10): {severity}"
+
+    def test_format_symptom_intake_preserves_other_fields(self):
+        formatted = format_symptom_intake({
+            "primary_symptom": "Headache",
+            "duration": "2 days",
+            "severity": 10,
+            "age_group": "Adult",
+            "medical_conditions": "Asthma",
+            "additional_context": "Worse in the evening",
+        })
+
+        assert formatted == (
+            "Primary symptom: Headache\n"
+            "Duration: 2 days\n"
+            "Severity (1-10): 10\n"
+            "Age group: Adult\n"
+            "Existing medical conditions: Asthma\n"
+            "Additional context: Worse in the evening"
+        )
+
     def test_extract_symptoms_case_insensitive(self):
         found = extract_symptoms("Patient reports high FEVER, mild Cough, and Headache.")
         assert found == ["fever", "cough", "headache"]

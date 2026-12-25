@@ -69,6 +69,40 @@ def _render_download_summary():
         )
 
 
+def _render_symptom_intake():
+    """Render the optional structured symptom intake form."""
+    with st.expander("Optional symptom intake", expanded=False):
+        st.caption("Add context for more relevant responses. You can also chat normally without completing this form.")
+        with st.form("symptom_intake_form"):
+            primary_symptom = st.text_input("Primary symptom")
+            duration = st.text_input("Symptom duration", placeholder="e.g. 2 days")
+            severity = st.slider(
+                "Symptom severity",
+                min_value=1,
+                max_value=10,
+                value=1,
+                step=1,
+            )
+            st.caption("1 = Mild · 10 = Severe")
+            age_group = st.selectbox(
+                "Age group",
+                ["Not provided", "Child", "Teenager", "Adult", "Older adult"],
+            )
+            medical_conditions = st.text_area("Existing medical conditions")
+            additional_context = st.text_area("Relevant additional context")
+
+            if st.form_submit_button("Save symptom details"):
+                st.session_state.symptom_intake = {
+                    "primary_symptom": primary_symptom,
+                    "duration": duration,
+                    "severity": severity,
+                    "age_group": "" if age_group == "Not provided" else age_group,
+                    "medical_conditions": medical_conditions,
+                    "additional_context": additional_context,
+                }
+                st.success("Symptom details saved for this chat.")
+
+
 def render_chat_view():
     """Render Medical Consultant Chat interface."""
     st.subheader("🧠 Medical Consultant Chat")
@@ -77,6 +111,8 @@ def render_chat_view():
     st.warning(
         "⚠️ **Disclaimer:** This app is for educational purposes only and does not replace professional medical advice. In case of emergency, call your local emergency number immediately."
     )
+
+    _render_symptom_intake()
 
     storage_warning = st.session_state.pop("chat_storage_warning", None)
     if storage_warning:
