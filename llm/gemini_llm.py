@@ -68,14 +68,14 @@ def _image_part(image) -> types.Part:
     )
 
 
-def _build_parts(system_prompt, messages, image=None) -> list:
+def _build_contents(system_prompt, messages, image=None) -> list[types.Content]:
     """Validate prompt/messages and construct ordered content parts for Gemini."""
     if not isinstance(system_prompt, str) or not system_prompt.strip():
         raise ValueError("system_prompt must be a non-empty string.")
     if not isinstance(messages, list):
         raise ValueError("messages must be a list of message dicts.")
 
-    parts = [system_prompt]
+    contents = []
     for msg in messages:
         if not isinstance(msg, dict):
             raise ValueError("Each message must be a dict with 'role' and 'content'.")
@@ -86,11 +86,20 @@ def _build_parts(system_prompt, messages, image=None) -> list:
         if not isinstance(content, str):
             raise ValueError("Message 'content' must be a string.")
         if role in ("user", "assistant"):
-            parts.append(content)
+            contents.append(
+                types.Content(
+                    role="model" if role == "assistant" else "user",
+                    parts=[types.Part.from_text(text=content)],
+                )
+            )
 
     if image is not None:
-        parts.append(_image_part(image))
-    return parts
+        part = _image_part(image)
+        if contents and contents[-1].role == "user":
+            contents[-1].parts.append(part)
+        else:
+            contents.append(types.Content(role="user", parts=[part]))
+    return contents
 
 
 def _is_transient_error(exc: Exception) -> bool:
@@ -186,23 +195,7 @@ def _get_backoff_delay(attempt: int) -> float:
     return min(delay, MAX_BACKOFF_DELAY)
 
 
-def _stream_chunks(client, parts):
-    """Yield text chunks from a streaming Gemini response."""
-    response = client.models.generate_content_stream(
-        model=DEFAULT_GEMINI_MODEL,
-        contents=parts,
-    )
-    emitted = False
-    for chunk in response:
-        text = getattr(chunk, "text", None)
-        if text:
-            emitted = True
-            yield text
-    if not emitted:
-        yield EMPTY_RESPONSE
-
-
-def _stream_with_retry(client, parts):
+def _stream_with_retry(client, contents, config):
     """Stream Gemini chunks with exponential backoff for transient errors.
 
     Rules:
@@ -221,7 +214,8 @@ def _stream_with_retry(client, parts):
         try:
             response = client.models.generate_content_stream(
                 model=DEFAULT_GEMINI_MODEL,
-                contents=parts,
+                contents=contents,
+                config=config,
             )
             for chunk in response:
                 text = getattr(chunk, "text", None)
@@ -285,17 +279,19 @@ def gemini_response(system_prompt, messages, image=None, stream=False):
         StreamError: When a streaming request fails (permanent error or
             retries exhausted). The UI must surface these as st.error().
     """
-    parts = _build_parts(system_prompt, messages, image=image)
+    contents = _build_contents(system_prompt, messages, image=image)
+    config = types.GenerateContentConfig(system_instruction=system_prompt)
 
     try:
         client = genai.Client(api_key=_get_api_key())
 
         if stream:
-            return _stream_with_retry(client, parts)
+            return _stream_with_retry(client, contents, config)
 
         response = client.models.generate_content(
             model=DEFAULT_GEMINI_MODEL,
-            contents=parts,
+            contents=contents,
+            config=config,
         )
         if not response or not getattr(response, "text", None):
             return EMPTY_RESPONSE
