@@ -151,18 +151,16 @@ class TestGeminiAndRouterSuccess:
         call = mock_gemini.models.generate_content.call_args
         assert call.kwargs["model"] == gemini_llm.DEFAULT_GEMINI_MODEL
 
-        called_parts = call.kwargs["contents"]
-        assert called_parts[:3] == [
-            "SYSTEM",
-            "I have a fever.",
-            "Rest and monitor temperature.",
-        ]
-
-        image_part = called_parts[3]
+        assert call.kwargs["config"].system_instruction == "SYSTEM"
+        contents = call.kwargs["contents"]
+        assert all(isinstance(turn, types.Content) for turn in contents)
+        assert [turn.role for turn in contents] == ["user", "model", "user"]
+        assert contents[0].parts[0].text == "I have a fever."
+        assert contents[1].parts[0].text == "Rest and monitor temperature."
+        image_part, = contents[2].parts
         assert isinstance(image_part, types.Part)
         assert image_part.inline_data.mime_type == "image/png"
         assert image_part.inline_data.data.startswith(b"\x89PNG")
-        assert len(called_parts) == 4
 
     def test_text_only_request_uses_model_per_call(self, mock_gemini):
         mock_gemini.models.generate_content.return_value = SimpleNamespace(
@@ -177,7 +175,8 @@ class TestGeminiAndRouterSuccess:
         assert reply == "Text reply"
         mock_gemini.models.generate_content.assert_called_once_with(
             model=gemini_llm.DEFAULT_GEMINI_MODEL,
-            contents=["SYSTEM", "hi"],
+            contents=[types.Content(role="user", parts=[types.Part.from_text(text="hi")])],
+            config=types.GenerateContentConfig(system_instruction="SYSTEM"),
         )
 
     def test_jpeg_image_keeps_jpeg_mime_type(self, mock_gemini):
@@ -192,7 +191,7 @@ class TestGeminiAndRouterSuccess:
         )
 
         image_part = (
-            mock_gemini.models.generate_content.call_args.kwargs["contents"][-1]
+            mock_gemini.models.generate_content.call_args.kwargs["contents"][-1].parts[-1]
         )
         assert image_part.inline_data.mime_type == "image/jpeg"
         assert image_part.inline_data.data.startswith(b"\xff\xd8")
@@ -512,7 +511,8 @@ class TestStreaming:
 
         mock_gemini.models.generate_content_stream.assert_called_once_with(
             model=gemini_llm.DEFAULT_GEMINI_MODEL,
-            contents=["SYSTEM", "fever"],
+            contents=[types.Content(role="user", parts=[types.Part.from_text(text="fever")])],
+            config=types.GenerateContentConfig(system_instruction="SYSTEM"),
         )
         mock_gemini.models.generate_content.assert_not_called()
 
@@ -534,8 +534,11 @@ class TestStreaming:
         contents = (
             mock_gemini.models.generate_content_stream.call_args.kwargs["contents"]
         )
-        assert contents[:2] == ["SYSTEM", "What is this?"]
-        assert contents[2].inline_data.mime_type == "image/png"
+        assert len(contents) == 1
+        assert contents[0].role == "user"
+        text, image = contents[0].parts
+        assert text.text == "What is this?"
+        assert image.inline_data.mime_type == "image/png"
 
     def test_streaming_empty_yields_fallback(self, mock_gemini):
         mock_gemini.models.generate_content_stream.return_value = iter(
