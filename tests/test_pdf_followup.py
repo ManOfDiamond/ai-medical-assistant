@@ -1,8 +1,13 @@
 """Follow-up questions must see the validated (possibly truncated) report text."""
 
+from pathlib import Path
+
 import pytest
+import streamlit as st
+from streamlit.testing.v1 import AppTest
 
 from controllers import pdf_controller
+from llm.gemini_llm import AUTH_ERROR_RESPONSE, ERROR_RESPONSE, StreamInterruptedError
 from prompts.pdf_chat_prompt import PDF_CHAT_PROMPT, build_pdf_chat_prompt
 from utils.pdf_validation import PdfExtractionResult
 
@@ -92,3 +97,107 @@ class TestFollowupUsesReportText:
         assert "New report" in captured_prompts[-1]
         assert "Old report" not in captured_prompts[-1]
         assert "truncated" not in captured_prompts[-1].lower()
+
+
+EXPLANATION = {"role": "assistant", "content": "Explanation"}
+
+
+def _interrupted_stream():
+    yield "Partial answer"
+    raise StreamInterruptedError("Partial answer")
+
+
+STREAM_FAILURES = pytest.mark.parametrize("make_response, banner, partial", [
+    (lambda: iter([ERROR_RESPONSE]), "trouble reaching the model", False),
+    (lambda: iter([AUTH_ERROR_RESPONSE]), "API key is missing or invalid", False),
+    (_interrupted_stream, "interrupted partway through", True),
+])
+
+
+class TestPdfViewReruns:
+    @pytest.fixture
+    def reruns(self, monkeypatch):
+        calls = []
+        rerun = st.rerun
+
+        def counting_rerun(*args, **kwargs):
+            calls.append(args)
+            rerun(*args, **kwargs)
+
+        monkeypatch.setattr(st, "rerun", counting_rerun)
+        return calls
+
+    @pytest.fixture
+    def pdf_app(self, tmp_path, monkeypatch, reruns):
+        """The report page with a report uploaded but not explained yet."""
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("GEMINI_API_KEY", "offline-test")
+        monkeypatch.setattr("views.pdf_view.extract_pdf_text", lambda file: _report("WBC 7.2"))
+        app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=10).run()
+        next(b for b in app.button if b.label == "Continue as Guest").click().run()
+        app.sidebar.radio[0].set_value("Medical Report Explainer").run()
+        app.file_uploader[0].set_value(("report.pdf", b"offline", "application/pdf")).run()
+        return app
+
+    @staticmethod
+    def _respond(monkeypatch, make_response):
+        monkeypatch.setattr(pdf_controller, "get_llm_response", lambda *args, **kwargs: make_response())
+
+    def _explain(self, app, monkeypatch, make_response=lambda: iter(["Explanation"])):
+        self._respond(monkeypatch, make_response)
+        next(b for b in app.button if b.label == "Explain Report").click().run()
+
+    @staticmethod
+    def _assert_error_shown_once(app, reruns, banner, partial):
+        assert not app.exception
+        assert len(reruns) == 1
+        assert sum(banner in e.value for e in app.error) == 1
+        assert [m.value for m in app.markdown].count("Partial answer") == partial
+
+        app.run()
+        assert len(reruns) == 1
+        assert not app.error
+        assert "Partial answer" not in [m.value for m in app.markdown]
+
+    def test_viewing_explained_report_does_not_rerun(self, pdf_app, monkeypatch, reruns):
+        self._explain(pdf_app, monkeypatch)
+        assert len(reruns) == 1
+        assert pdf_app.session_state["report_messages"] == [EXPLANATION]
+
+        pdf_app.run()
+        assert not pdf_app.exception
+        assert len(reruns) == 1
+
+    def test_completed_followup_is_saved_with_one_rerun(self, pdf_app, monkeypatch, reruns):
+        self._explain(pdf_app, monkeypatch)
+        reruns.clear()
+        self._respond(monkeypatch, lambda: iter(["Yes"]))
+        pdf_app.chat_input[0].set_value("Is my WBC normal?").run()
+
+        assert len(reruns) == 1
+        assert pdf_app.session_state["report_messages"] == [
+            EXPLANATION,
+            {"role": "user", "content": "Is my WBC normal?"},
+            {"role": "assistant", "content": "Yes"},
+        ]
+
+    @STREAM_FAILURES
+    def test_explain_error_stays_visible(self, pdf_app, monkeypatch, reruns, make_response, banner, partial):
+        self._explain(pdf_app, monkeypatch, make_response)
+
+        assert pdf_app.session_state["report_messages"] == []
+        assert any(b.label == "Explain Report" for b in pdf_app.button)
+        self._assert_error_shown_once(pdf_app, reruns, banner, partial)
+
+    @STREAM_FAILURES
+    def test_followup_error_stays_visible(self, pdf_app, monkeypatch, reruns, make_response, banner, partial):
+        self._explain(pdf_app, monkeypatch)
+        reruns.clear()
+        self._respond(monkeypatch, make_response)
+        pdf_app.chat_input[0].set_value("Is my WBC normal?").run()
+
+        # The question stays in the history and on screen; the failed answer is not saved.
+        question = {"role": "user", "content": "Is my WBC normal?"}
+        assert pdf_app.session_state["report_messages"] == [EXPLANATION, question]
+        assert [m.value for m in pdf_app.markdown].count("Is my WBC normal?") == 1
+        self._assert_error_shown_once(pdf_app, reruns, banner, partial)

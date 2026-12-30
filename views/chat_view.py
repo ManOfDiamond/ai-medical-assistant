@@ -27,7 +27,7 @@ def _render_streaming_answer(response) -> str:
 
     Checks for the ERROR_RESPONSE marker in both strings and streams.
     StreamError / StreamInterruptedError propagate out, so the caller
-    can render st.error() and avoid saving errors to history.
+    can store the error for display and avoid saving it to history.
     """
     if isinstance(response, str):
         if response == ERROR_RESPONSE:
@@ -49,6 +49,27 @@ def _render_streaming_answer(response) -> str:
     with st.chat_message("assistant"):
         full_text = st.write_stream(_wrap_stream(response))
     return full_text or ""
+
+
+def _store_stream_error(exc):
+    """Keep the failure for the next run, since st.rerun() clears what is on screen."""
+    if isinstance(exc, StreamInterruptedError):
+        message = STREAM_INTERRUPTED_MESSAGE
+    elif str(exc) == AUTH_ERROR_RESPONSE:
+        message = STREAM_AUTH_ERROR_MESSAGE
+    else:
+        message = STREAM_ERROR_MESSAGE
+    st.session_state.chat_stream_error = (message, getattr(exc, "partial_text", ""))
+
+
+def _render_stream_error():
+    """Show a stored failure once, without adding it to the history."""
+    if error := st.session_state.pop("chat_stream_error", None):
+        message, partial_text = error
+        st.error(message)
+        if partial_text:
+            st.caption("Partially streamed content before interruption:")
+            st.markdown(partial_text)
 
 
 def _render_download_summary():
@@ -130,6 +151,8 @@ def render_chat_view():
                     "Call your local emergency services now; don't wait for this chat."
                 )
 
+    _render_stream_error()
+
     if st.session_state.messages:
         _render_download_summary()
 
@@ -169,13 +192,8 @@ def render_chat_view():
 
     try:
         answer = _render_streaming_answer(generator)
-    except StreamInterruptedError as exc:
-        st.error(STREAM_INTERRUPTED_MESSAGE)
-        if exc.partial_text:
-            st.caption("Partially streamed content before interruption:")
-            st.markdown(exc.partial_text)
     except StreamError as exc:
-        st.error(STREAM_AUTH_ERROR_MESSAGE if str(exc) == AUTH_ERROR_RESPONSE else STREAM_ERROR_MESSAGE)
+        _store_stream_error(exc)
     else:
         handle_stream_complete(prompt, answer, is_retry=retry, origin=messages)
     st.rerun()

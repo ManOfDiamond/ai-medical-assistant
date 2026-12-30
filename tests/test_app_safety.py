@@ -3,8 +3,10 @@ import re
 from pathlib import Path
 
 import pytest
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 
+from llm.gemini_llm import AUTH_ERROR_RESPONSE, ERROR_RESPONSE, StreamInterruptedError
 from utils import db
 
 
@@ -154,3 +156,55 @@ def test_stale_tab_does_not_restore_cleared_chats(app):
     app.run()
     assert any("Another tab" in w.value for w in app.warning)
     assert not app.session_state["messages"] and not app.get("iframe")
+
+
+def interrupted_stream():
+    yield "Partial answer"
+    raise StreamInterruptedError("Partial answer")
+
+
+def count_reruns(monkeypatch):
+    calls = []
+    rerun = st.rerun
+
+    def counting_rerun(*args, **kwargs):
+        calls.append(args)
+        rerun(*args, **kwargs)
+
+    monkeypatch.setattr(st, "rerun", counting_rerun)
+    return calls
+
+
+@pytest.mark.parametrize("make_response, banner, partial", [
+    (lambda: iter([ERROR_RESPONSE]), "trouble reaching the model", False),
+    (lambda: iter([AUTH_ERROR_RESPONSE]), "API key is missing or invalid", False),
+    (interrupted_stream, "interrupted partway through", True),
+])
+@pytest.mark.parametrize("retry", [False, True])
+def test_chat_stream_error_stays_visible_and_is_not_saved(app, monkeypatch, make_response, banner, partial, retry):
+    click(app, "Continue as Guest")
+    if retry:
+        app.chat_input[0].set_value("I have chest pain").run()
+    saved = list(app.session_state["messages"])
+    monkeypatch.setattr("controllers.chat_controller.get_llm_response", lambda *args, **kwargs: make_response())
+    reruns = count_reruns(monkeypatch)
+    if retry:
+        click(app, "↺")
+    else:
+        app.chat_input[0].set_value("I have chest pain").run()
+
+    assert not app.exception
+    assert len(reruns) == 1
+    assert sum(banner in e.value for e in app.error) == 1
+    assert any("EMERGENCY" in e.value for e in app.error)
+    assert [m.value for m in app.markdown].count("Partial answer") == partial
+    messages = app.session_state["messages"]
+    if retry:
+        assert messages == saved
+    else:
+        assert [(m["role"], m["content"]) for m in messages] == [("user", "I have chest pain")]
+
+    app.run()
+    assert len(reruns) == 1
+    assert not any(banner in e.value for e in app.error)
+    assert "Partial answer" not in [m.value for m in app.markdown]
