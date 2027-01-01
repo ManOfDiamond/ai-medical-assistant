@@ -11,7 +11,7 @@ class TestPromptTemplates:
             assert isinstance(prompt, str)
             assert prompt.strip()
             assert "disclaimer" in prompt.lower()
-            assert "do not diagnose" in prompt.lower()
+            assert "do not diagnose diseases or prescribe medicines" in prompt.lower()
 
     def test_build_system_prompt_without_and_with_symptoms(self):
         assert build_system_prompt() == SYSTEM_PROMPT.strip()
@@ -35,6 +35,19 @@ class TestPromptTemplates:
 
     def test_build_system_prompt_handles_empty_symptom_intake(self):
         assert build_system_prompt(symptom_intake={}) == SYSTEM_PROMPT.strip()
+
+    def test_pdf_prompt_has_single_report_structure(self):
+        sections = (
+            "1. **Key Findings**",
+            "2. **Normal Results Review**",
+            "3. **Questions for Your Doctor / Next Steps**",
+        )
+        positions = [PDF_PROMPT.index(section) for section in sections]
+        assert positions == sorted(positions)
+
+        # The chat format from SYSTEM_PROMPT must not leak into report analysis.
+        for label in ("possible cause", "what you can do", "when to see a doctor"):
+            assert label not in PDF_PROMPT.lower()
 
     def test_build_pdf_prompt(self):
         assert build_pdf_prompt() == PDF_PROMPT.strip()
